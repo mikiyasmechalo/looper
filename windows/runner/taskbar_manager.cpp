@@ -351,11 +351,16 @@ bool TaskbarManager::HandleCommand(WPARAM wparam, LPARAM lparam) {
 void TaskbarManager::HandleSendIconicThumbnail(int max_w, int max_h) {
   if (!hwnd_) return;
 
-  // Upper bound limits based on card native resolution (280x110)
-  int limit_w = (max_w > 0) ? (std::min)(max_w, 280) : 280;
-  int limit_h = (max_h > 0) ? (std::min)(max_h, 110) : 110;
+  // The music card is wide (aspect 280:110). If dimensions are inverted, ensure wider is w_dim.
+  int w_dim = max_w;
+  int h_dim = max_h;
+  if (w_dim > 0 && h_dim > 0 && w_dim < h_dim) {
+    std::swap(w_dim, h_dim);
+  }
 
-  // Scale proportionally to preserve the 280:110 wide card aspect ratio
+  int limit_w = (w_dim > 0) ? (std::min)(w_dim, 280) : 280;
+  int limit_h = (h_dim > 0) ? (std::min)(h_dim, 110) : 110;
+
   const double kAspect = 280.0 / 110.0;
   int target_w = limit_w;
   int target_h = (int)(target_w / kAspect);
@@ -365,11 +370,10 @@ void TaskbarManager::HandleSendIconicThumbnail(int max_w, int max_h) {
     target_w = (int)(target_h * kAspect);
   }
 
-  // Ensure target dimensions strictly never exceed DWM bounds
   if (target_w > limit_w) target_w = limit_w;
   if (target_h > limit_h) target_h = limit_h;
-  if (target_w < 1) target_w = 1;
-  if (target_h < 1) target_h = 1;
+  if (target_w < 10) target_w = 10;
+  if (target_h < 10) target_h = 10;
 
   HBITMAP hBmp = CreateThumbnailBitmap(target_w, target_h);
   if (hBmp) {
@@ -386,6 +390,8 @@ void TaskbarManager::HandleSendIconicLivePreview(int max_w, int max_h) {
 }
 
 HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
+  if (target_w < 10 || target_h < 10) return nullptr;
+
   BITMAPINFO bmi = {};
   bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bmi.bmiHeader.biWidth = target_w;
@@ -395,10 +401,27 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
   bmi.bmiHeader.biCompression = BI_RGB;
 
   HDC hdc = GetDC(NULL);
+  if (!hdc) return nullptr;
   HDC memDC = CreateCompatibleDC(hdc);
+  if (!memDC) {
+    ReleaseDC(NULL, hdc);
+    return nullptr;
+  }
   uint32_t* pixels = nullptr;
   HBITMAP hBitmap = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, (void**)&pixels, NULL, 0);
+  if (!hBitmap || !pixels) {
+    DeleteDC(memDC);
+    ReleaseDC(NULL, hdc);
+    return nullptr;
+  }
   HBITMAP hOldBmp = (HBITMAP)SelectObject(memDC, hBitmap);
+
+  // Safe bounds-checked pixel setter to guarantee NO heap/buffer overflows
+  auto set_pixel = [&](int x, int y, uint32_t color) {
+    if (x >= 0 && x < target_w && y >= 0 && y < target_h) {
+      pixels[y * target_w + x] = color;
+    }
+  };
 
   // Fill background: dark slate matching Corner Mini Player #141416
   const uint32_t bg_color = 0xFF141416;
@@ -411,20 +434,22 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
 
   // Draw card border
   for (int x = 0; x < target_w; ++x) {
-    pixels[x] = border_color;
-    pixels[(target_h - 1) * target_w + x] = border_color;
+    set_pixel(x, 0, border_color);
+    set_pixel(x, target_h - 1, border_color);
   }
   for (int y = 0; y < target_h; ++y) {
-    pixels[y * target_w] = border_color;
-    pixels[y * target_w + (target_w - 1)] = border_color;
+    set_pixel(0, y, border_color);
+    set_pixel(target_w - 1, y, border_color);
   }
 
   float scale = (float)target_h / 110.0f;
-  if (scale < 1.0f) scale = 1.0f;
+  if (scale <= 0.0f) scale = 0.1f;
 
   // Artwork dimensions
-  int art_pad = (int)(12 * scale);
+  int art_pad = (std::max)(2, (int)(12 * scale));
   int art_size = target_h - (art_pad * 2);
+  if (art_size > target_w - 20) art_size = target_w - 20;
+  if (art_size < 4) art_size = 4;
   int art_x = art_pad;
   int art_y = art_pad;
 
@@ -432,23 +457,25 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
     // Scale art_rgba_ (RGBA) to art_size x art_size in target bitmap
     for (int y = 0; y < art_size; ++y) {
       int src_y = (y * art_height_) / art_size;
+      if (src_y >= art_height_) src_y = art_height_ - 1;
       for (int x = 0; x < art_size; ++x) {
         int src_x = (x * art_width_) / art_size;
-        int src_idx = (src_y * art_width_ + src_x) * 4;
-        uint8_t r = art_rgba_[src_idx];
-        uint8_t g = art_rgba_[src_idx + 1];
-        uint8_t b = art_rgba_[src_idx + 2];
-        uint8_t a = art_rgba_[src_idx + 3];
-
-        uint32_t argb = (a << 24) | (r << 16) | (g << 8) | b;
-        pixels[(art_y + y) * target_w + (art_x + x)] = argb;
+        if (src_x >= art_width_) src_x = art_width_ - 1;
+        size_t src_idx = (size_t)(src_y * art_width_ + src_x) * 4;
+        if (src_idx + 3 < art_rgba_.size()) {
+          uint8_t r = art_rgba_[src_idx];
+          uint8_t g = art_rgba_[src_idx + 1];
+          uint8_t b = art_rgba_[src_idx + 2];
+          uint8_t a = art_rgba_[src_idx + 3];
+          set_pixel(art_x + x, art_y + y, (a << 24) | (r << 16) | (g << 8) | b);
+        }
       }
     }
   } else {
     // Draw default stylized vinyl / art square
     for (int y = 0; y < art_size; ++y) {
       for (int x = 0; x < art_size; ++x) {
-        pixels[(art_y + y) * target_w + (art_x + x)] = art_bg;
+        set_pixel(art_x + x, art_y + y, art_bg);
       }
     }
     // Subtle inner vinyl circle
@@ -460,7 +487,7 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
         int dx = x - cx;
         int dy = y - cy;
         if (dx * dx + dy * dy <= r * r) {
-          pixels[y * target_w + x] = 0xFF2D2D38;
+          set_pixel(x, y, 0xFF2D2D38);
         }
       }
     }
@@ -469,41 +496,45 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
   // Draw typography & progress bar using GDI
   SetBkMode(memDC, TRANSPARENT);
 
-  int text_x = art_x + art_size + (int)(14 * scale);
-  int text_w = target_w - text_x - (int)(14 * scale);
-  if (text_w < 50) text_w = 50;
+  int text_x = art_x + art_size + (std::max)(4, (int)(14 * scale));
+  int text_w = (std::max)(0, target_w - text_x - (std::max)(4, (int)(14 * scale)));
+
+  int title_font_size = (std::max)(8, (int)(15 * scale));
+  int artist_font_size = (std::max)(7, (int)(12 * scale));
+  int album_font_size = (std::max)(6, (int)(11 * scale));
+  int time_font_size = (std::max)(6, (int)(11 * scale));
 
   HFONT hTitleFont = CreateFontW(
-      (int)(15 * scale), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+      title_font_size, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
   HFONT hArtistFont = CreateFontW(
-      (int)(12 * scale), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+      artist_font_size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
   HFONT hAlbumFont = CreateFontW(
-      (int)(11 * scale), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+      album_font_size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
   HFONT hTimeFont = CreateFontW(
-      (int)(11 * scale), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+      time_font_size, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
   // Title
   HFONT hOldFont = (HFONT)SelectObject(memDC, hTitleFont);
   SetTextColor(memDC, RGB(255, 255, 255));
-  RECT rcTitle = { text_x, (int)(10 * scale), text_x + text_w, (int)(28 * scale) };
+  RECT rcTitle = { text_x, (int)(10 * scale), (std::min)(target_w - 2, text_x + text_w), (std::min)(target_h, (int)(28 * scale)) };
   DrawTextW(memDC, current_title_.c_str(), -1, &rcTitle,
             DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_SINGLELINE | DT_NOPREFIX);
 
   // Artist
   SelectObject(memDC, hArtistFont);
   SetTextColor(memDC, RGB(180, 180, 185));
-  RECT rcArtist = { text_x, (int)(28 * scale), text_x + text_w, (int)(44 * scale) };
+  RECT rcArtist = { text_x, (int)(28 * scale), (std::min)(target_w - 2, text_x + text_w), (std::min)(target_h, (int)(44 * scale)) };
   DrawTextW(memDC, current_artist_.c_str(), -1, &rcArtist,
             DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_SINGLELINE | DT_NOPREFIX);
 
@@ -514,7 +545,7 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
   if (!current_album_.empty()) {
     SelectObject(memDC, hAlbumFont);
     SetTextColor(memDC, RGB(130, 130, 140));
-    RECT rcAlbum = { text_x, (int)(44 * scale), text_x + text_w, (int)(58 * scale) };
+    RECT rcAlbum = { text_x, (int)(44 * scale), (std::min)(target_w - 2, text_x + text_w), (std::min)(target_h, (int)(58 * scale)) };
     DrawTextW(memDC, current_album_.c_str(), -1, &rcAlbum,
               DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_SINGLELINE | DT_NOPREFIX);
     pb_y = (int)(66 * scale);
@@ -534,18 +565,14 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
 
   for (int y = pb_y; y < pb_y + pb_h; ++y) {
     for (int x = 0; x < pb_w; ++x) {
-      if (x < fill_w) {
-        pixels[y * target_w + (text_x + x)] = pb_fill_color;
-      } else {
-        pixels[y * target_w + (text_x + x)] = pb_track_color;
-      }
+      set_pixel(text_x + x, y, (x < fill_w) ? pb_fill_color : pb_track_color);
     }
   }
 
   // Duration / Time Text
   SelectObject(memDC, hTimeFont);
   SetTextColor(memDC, RGB(140, 140, 150));
-  RECT rcTime = { text_x, time_y, text_x + text_w, time_y + (int)(16 * scale) };
+  RECT rcTime = { text_x, time_y, (std::min)(target_w - 2, text_x + text_w), (std::min)(target_h, time_y + (int)(16 * scale)) };
   DrawTextW(memDC, current_time_text_.c_str(), -1, &rcTime,
             DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_SINGLELINE | DT_NOPREFIX);
 
