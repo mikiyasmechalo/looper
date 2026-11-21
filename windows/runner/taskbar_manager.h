@@ -27,6 +27,14 @@
 #define DWMWA_HAS_ICONIC_BITMAP 10
 #endif
 
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+
+#ifndef DWMWCP_ROUND
+#define DWMWCP_ROUND 2
+#endif
+
 class TaskbarManager {
  public:
   static TaskbarManager& GetInstance();
@@ -49,12 +57,19 @@ class TaskbarManager {
   void CreateThumbButtons();
   void UpdateButtons(bool is_playing, bool can_skip_prev, bool can_skip_next);
 
+  void InvalidateLivePreviewCache();
+  void UpdateLivePreviewCache();
+
   HBITMAP CreateThumbnailBitmap(int target_w, int target_h);
   HICON CreateIconFromShape(int shape_type, int size = 20);
 
   HWND hwnd_ = nullptr;
   ITaskbarList3* taskbar_list_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+
+  HBITMAP cached_preview_bmp_ = nullptr;
+  int cached_preview_w_ = 0;
+  int cached_preview_h_ = 0;
 
   HICON icon_prev_ = nullptr;
   HICON icon_play_ = nullptr;

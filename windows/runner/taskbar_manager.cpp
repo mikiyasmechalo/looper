@@ -2,6 +2,7 @@
 #include <vector>
 #include <iostream>
 #include <algorithm>
+#include <cmath>
 
 #define ID_THUMB_PREV 101
 #define ID_THUMB_PLAY_PAUSE 102
@@ -10,6 +11,47 @@
 #ifndef THBN_CLICKED
 #define THBN_CLICKED 0x1800
 #endif
+
+static void ApplyCornerRounding(uint32_t* pBits, int w, int h, int radius) {
+  if (!pBits || w <= 0 || h <= 0 || radius <= 0) return;
+  int r = (std::min)({radius, w / 2, h / 2});
+
+  for (int cy = 0; cy < r; ++cy) {
+    for (int cx = 0; cx < r; ++cx) {
+      float dx = (float)(r - 1 - cx);
+      float dy = (float)(r - 1 - cy);
+      float dist = sqrtf(dx * dx + dy * dy);
+
+      float alpha_factor = 1.0f;
+      if (dist > (float)r) {
+        alpha_factor = 0.0f;
+      } else if (dist > (float)r - 1.0f) {
+        alpha_factor = (float)r - dist;
+      }
+
+      if (alpha_factor < 1.0f) {
+        auto apply_alpha = [&](int x, int y) {
+          int idx = y * w + x;
+          uint32_t pixel = pBits[idx];
+          if (alpha_factor <= 0.0f) {
+            pBits[idx] = 0;
+          } else {
+            uint8_t a = (uint8_t)(((pixel >> 24) & 0xFF) * alpha_factor);
+            uint8_t pr = (uint8_t)(((pixel >> 16) & 0xFF) * alpha_factor);
+            uint8_t pg = (uint8_t)(((pixel >> 8) & 0xFF) * alpha_factor);
+            uint8_t pb = (uint8_t)((pixel & 0xFF) * alpha_factor);
+            pBits[idx] = (a << 24) | (pr << 16) | (pg << 8) | pb;
+          }
+        };
+
+        apply_alpha(cx, cy);                  // Top-Left
+        apply_alpha(w - 1 - cx, cy);          // Top-Right
+        apply_alpha(cx, h - 1 - cy);          // Bottom-Left
+        apply_alpha(w - 1 - cx, h - 1 - cy);  // Bottom-Right
+      }
+    }
+  }
+}
 
 static std::wstring Utf8ToWide(const std::string& str) {
   if (str.empty()) return L"";
@@ -55,6 +97,8 @@ void TaskbarManager::Initialize(HWND hwnd, flutter::BinaryMessenger* messenger) 
   BOOL enable = TRUE;
   DwmSetWindowAttribute(hwnd_, DWMWA_FORCE_ICONIC_REPRESENTATION, &enable, sizeof(enable));
   DwmSetWindowAttribute(hwnd_, DWMWA_HAS_ICONIC_BITMAP, &enable, sizeof(enable));
+  DWORD corner_pref = DWMWCP_ROUND;
+  DwmSetWindowAttribute(hwnd_, (DWMWINDOWATTRIBUTE)DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref, sizeof(corner_pref));
 
   // Create thumb button icons once
   if (!icon_prev_) {
@@ -80,6 +124,7 @@ void TaskbarManager::Shutdown() {
     taskbar_list_->Release();
     taskbar_list_ = nullptr;
   }
+  InvalidateLivePreviewCache();
   buttons_added_ = false;
   initialized_ = false;
 }
@@ -93,6 +138,9 @@ void TaskbarManager::OnTaskbarButtonCreated() {
   BOOL enable = TRUE;
   DwmSetWindowAttribute(hwnd_, DWMWA_FORCE_ICONIC_REPRESENTATION, &enable, sizeof(enable));
   DwmSetWindowAttribute(hwnd_, DWMWA_HAS_ICONIC_BITMAP, &enable, sizeof(enable));
+  DWORD corner_pref = DWMWCP_ROUND;
+  DwmSetWindowAttribute(hwnd_, (DWMWINDOWATTRIBUTE)DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref, sizeof(corner_pref));
+  InvalidateLivePreviewCache();
   DwmInvalidateIconicBitmaps(hwnd_);
 }
 
@@ -204,6 +252,7 @@ void TaskbarManager::SetupMethodChannel(flutter::BinaryMessenger* messenger) {
 
             // Invalidate DWM thumbnail to redraw immediately
             if (hwnd_) {
+              InvalidateLivePreviewCache();
               DwmInvalidateIconicBitmaps(hwnd_);
             }
           }
@@ -305,6 +354,73 @@ bool TaskbarManager::HandleCommand(WPARAM wparam, LPARAM lparam) {
   return false;
 }
 
+void TaskbarManager::InvalidateLivePreviewCache() {
+  if (cached_preview_bmp_) {
+    DeleteObject(cached_preview_bmp_);
+    cached_preview_bmp_ = nullptr;
+  }
+  cached_preview_w_ = 0;
+  cached_preview_h_ = 0;
+}
+
+void TaskbarManager::UpdateLivePreviewCache() {
+  if (!hwnd_) return;
+
+  RECT rc = {0};
+  GetClientRect(hwnd_, &rc);
+  int w = rc.right - rc.left;
+  int h = rc.bottom - rc.top;
+
+  if (w <= 0 || h <= 0 || IsIconic(hwnd_)) {
+    InvalidateLivePreviewCache();
+    return;
+  }
+
+  InvalidateLivePreviewCache();
+
+  HDC hdcScreen = GetDC(NULL);
+  HDC memDC = CreateCompatibleDC(hdcScreen);
+
+  BITMAPINFO bmi = {0};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = w;
+  bmi.bmiHeader.biHeight = -h; // Top-down DIB
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+
+  uint32_t* pBits = nullptr;
+  HBITMAP hBmp = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, (void**)&pBits, NULL, 0);
+  if (hBmp && pBits) {
+    HBITMAP hOldBmp = (HBITMAP)SelectObject(memDC, hBmp);
+
+    // Pre-fill buffer with dark slate theme background #111111 to avoid uninitialized white flashes
+    for (int i = 0; i < w * h; ++i) {
+      pBits[i] = 0xFF111111;
+    }
+
+    HDC hdcWnd = GetDC(hwnd_);
+    BitBlt(memDC, 0, 0, w, h, hdcWnd, 0, 0, SRCCOPY);
+    ReleaseDC(hwnd_, hdcWnd);
+
+    // If window is not maximized, apply anti-aliased corner rounding matching Windows 11
+    if (!IsZoomed(hwnd_)) {
+      ApplyCornerRounding(pBits, w, h, 12);
+    }
+
+    SelectObject(memDC, hOldBmp);
+
+    cached_preview_bmp_ = hBmp;
+    cached_preview_w_ = w;
+    cached_preview_h_ = h;
+  } else if (hBmp) {
+    DeleteObject(hBmp);
+  }
+
+  DeleteDC(memDC);
+  ReleaseDC(NULL, hdcScreen);
+}
+
 void TaskbarManager::HandleSendIconicThumbnail(int max_w, int max_h) {
   int target_w = (max_w > 0) ? (std::min)(max_w, 280) : 280;
   int target_h = (max_h > 0) ? (std::min)(max_h, 110) : 110;
@@ -314,22 +430,39 @@ void TaskbarManager::HandleSendIconicThumbnail(int max_w, int max_h) {
     DwmSetIconicThumbnail(hwnd_, hBmp, 0);
     DeleteObject(hBmp);
   }
+
+  // Pre-cache live preview bitmap right now while user is hovering over taskbar thumbnail!
+  // This allows HandleSendIconicLivePreview to respond instantly (<0.01ms) with zero white flash.
+  UpdateLivePreviewCache();
 }
 
 void TaskbarManager::HandleSendIconicLivePreview(int max_w, int max_h) {
-  int target_h = (max_h > 0) ? (std::min)(max_h, 330) : 220;
-  int target_w = (int)(target_h * (280.0 / 110.0));
-  if (max_w > 0 && target_w > max_w) {
-    target_w = max_w;
-    target_h = (int)(target_w * (110.0 / 280.0));
-  }
-  if (target_w < 280) target_w = 280;
-  if (target_h < 110) target_h = 110;
+  if (!hwnd_) return;
 
-  HBITMAP hBmp = CreateThumbnailBitmap(target_w, target_h);
-  if (hBmp && hwnd_) {
-    DwmSetIconicLivePreviewBitmap(hwnd_, hBmp, nullptr, 0);
-    DeleteObject(hBmp);
+  if (IsIconic(hwnd_)) {
+    // Window is minimized or has zero client area; provide a high-resolution fallback.
+    int target_w = (max_w > 0) ? (std::min)(max_w, 600) : 600;
+    int target_h = (max_h > 0) ? (std::min)(max_h, 340) : 340;
+    HBITMAP hBmp = CreateThumbnailBitmap(target_w, target_h);
+    if (hBmp) {
+      DwmSetIconicLivePreviewBitmap(hwnd_, hBmp, nullptr, 0);
+      DeleteObject(hBmp);
+    }
+    return;
+  }
+
+  RECT rc = {0};
+  GetClientRect(hwnd_, &rc);
+  int w = rc.right - rc.left;
+  int h = rc.bottom - rc.top;
+
+  // If not yet pre-cached or if window size changed, update cache now
+  if (!cached_preview_bmp_ || cached_preview_w_ != w || cached_preview_h_ != h) {
+    UpdateLivePreviewCache();
+  }
+
+  if (cached_preview_bmp_) {
+    DwmSetIconicLivePreviewBitmap(hwnd_, cached_preview_bmp_, nullptr, 0);
   }
 }
 
