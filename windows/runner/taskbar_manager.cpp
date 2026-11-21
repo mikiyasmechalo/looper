@@ -56,6 +56,12 @@ void TaskbarManager::Initialize(HWND hwnd, flutter::BinaryMessenger* messenger) 
   DwmSetWindowAttribute(hwnd_, DWMWA_FORCE_ICONIC_REPRESENTATION, &enable, sizeof(enable));
   DwmSetWindowAttribute(hwnd_, DWMWA_HAS_ICONIC_BITMAP, &enable, sizeof(enable));
 
+  // Disallow Aero Peek so Windows does not attempt live desktop window previews
+  // (which causes ghost windows with wait cursors or black screens during peek)
+  BOOL disallow = TRUE;
+  DwmSetWindowAttribute(hwnd_, DWMWA_DISALLOW_PEEK, &disallow, sizeof(disallow));
+  DwmSetWindowAttribute(hwnd_, DWMWA_EXCLUDED_FROM_PEEK, &disallow, sizeof(disallow));
+
   // Create thumb button icons once
   if (!icon_prev_) {
     icon_prev_ = CreateIconFromShape(0, 20);
@@ -94,7 +100,7 @@ void TaskbarManager::OnTaskbarButtonCreated() {
   DwmSetWindowAttribute(hwnd_, DWMWA_FORCE_ICONIC_REPRESENTATION, &enable, sizeof(enable));
   DwmSetWindowAttribute(hwnd_, DWMWA_HAS_ICONIC_BITMAP, &enable, sizeof(enable));
 
-  BOOL disallow = is_mini_player_ ? TRUE : FALSE;
+  BOOL disallow = TRUE;
   DwmSetWindowAttribute(hwnd_, DWMWA_DISALLOW_PEEK, &disallow, sizeof(disallow));
   DwmSetWindowAttribute(hwnd_, DWMWA_EXCLUDED_FROM_PEEK, &disallow, sizeof(disallow));
 
@@ -105,7 +111,7 @@ void TaskbarManager::SetMiniPlayerMode(bool is_mini) {
   is_mini_player_ = is_mini;
   if (!hwnd_) return;
 
-  BOOL disallow = is_mini ? TRUE : FALSE;
+  BOOL disallow = TRUE;
   DwmSetWindowAttribute(hwnd_, DWMWA_DISALLOW_PEEK, &disallow, sizeof(disallow));
   DwmSetWindowAttribute(hwnd_, DWMWA_EXCLUDED_FROM_PEEK, &disallow, sizeof(disallow));
 
@@ -343,102 +349,40 @@ bool TaskbarManager::HandleCommand(WPARAM wparam, LPARAM lparam) {
 }
 
 void TaskbarManager::HandleSendIconicThumbnail(int max_w, int max_h) {
-  // Always maintain the card's wide aspect ratio (280x110) so the album art,
-  // title, artist, album, and progress bar are never squished or clipped into just an image.
-  int target_w = 280;
-  int target_h = 110;
+  if (!hwnd_) return;
 
-  if (max_w > 280 && max_h > 110) {
-    double aspect = 280.0 / 110.0;
-    target_w = max_w;
-    target_h = (int)(target_w / aspect);
-    if (target_h > max_h) {
-      target_h = max_h;
-      target_w = (int)(target_h * aspect);
-    }
-    if (target_w < 280) target_w = 280;
-    if (target_h < 110) target_h = 110;
+  // Upper bound limits based on card native resolution (280x110)
+  int limit_w = (max_w > 0) ? (std::min)(max_w, 280) : 280;
+  int limit_h = (max_h > 0) ? (std::min)(max_h, 110) : 110;
+
+  // Scale proportionally to preserve the 280:110 wide card aspect ratio
+  const double kAspect = 280.0 / 110.0;
+  int target_w = limit_w;
+  int target_h = (int)(target_w / kAspect);
+
+  if (target_h > limit_h) {
+    target_h = limit_h;
+    target_w = (int)(target_h * kAspect);
   }
 
+  // Ensure target dimensions strictly never exceed DWM bounds
+  if (target_w > limit_w) target_w = limit_w;
+  if (target_h > limit_h) target_h = limit_h;
+  if (target_w < 1) target_w = 1;
+  if (target_h < 1) target_h = 1;
+
   HBITMAP hBmp = CreateThumbnailBitmap(target_w, target_h);
-  if (hBmp && hwnd_) {
+  if (hBmp) {
     DwmSetIconicThumbnail(hwnd_, hBmp, 0);
     DeleteObject(hBmp);
   }
 }
 
 void TaskbarManager::HandleSendIconicLivePreview(int max_w, int max_h) {
-  // If in mini player mode, do not show live preview (Aero Peek is disallowed)
-  if (!hwnd_ || is_mini_player_) {
-    return;
-  }
-
-  // If the window is minimized, do not render a live preview
-  if (IsIconic(hwnd_)) {
-    return;
-  }
-
-  RECT rcClient = {0};
-  if (!GetClientRect(hwnd_, &rcClient)) {
-    return;
-  }
-
-  int width = rcClient.right - rcClient.left;
-  int height = rcClient.bottom - rcClient.top;
-
-  if (width <= 0 || height <= 0) {
-    return;
-  }
-
-  HDC hdcScreen = GetDC(NULL);
-  HDC memDC = CreateCompatibleDC(hdcScreen);
-
-  BITMAPINFO bmi = {};
-  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bmi.bmiHeader.biWidth = width;
-  bmi.bmiHeader.biHeight = -height; // Top-down DIB
-  bmi.bmiHeader.biPlanes = 1;
-  bmi.bmiHeader.biBitCount = 32;
-  bmi.bmiHeader.biCompression = BI_RGB;
-
-  void* pBits = nullptr;
-  HBITMAP hBmp = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &pBits, NULL, 0);
-
-  if (hBmp) {
-    HBITMAP hOldBmp = (HBITMAP)SelectObject(memDC, hBmp);
-
-    // Try capturing using PrintWindow with PW_RENDERFULLCONTENT (0x2)
-    BOOL printed = PrintWindow(hwnd_, memDC, PW_RENDERFULLCONTENT);
-
-    // If parent PrintWindow didn't capture or returned false, try on the Flutter child window
-    if (!printed) {
-      HWND hwndChild = GetWindow(hwnd_, GW_CHILD);
-      if (hwndChild) {
-        printed = PrintWindow(hwndChild, memDC, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
-      }
-    }
-
-    // Fallback: BitBlt if visible on screen
-    if (!printed) {
-      HDC hdcWnd = GetDC(hwnd_);
-      if (hdcWnd) {
-        BitBlt(memDC, 0, 0, width, height, hdcWnd, 0, 0, SRCCOPY);
-        ReleaseDC(hwnd_, hdcWnd);
-        printed = TRUE;
-      }
-    }
-
-    SelectObject(memDC, hOldBmp);
-
-    if (printed) {
-      DwmSetIconicLivePreviewBitmap(hwnd_, hBmp, nullptr, 0);
-    }
-
-    DeleteObject(hBmp);
-  }
-
-  DeleteDC(memDC);
-  ReleaseDC(NULL, hdcScreen);
+  // Disallow providing unrendered black DirectX bitmaps to DWM.
+  // With DWMWA_DISALLOW_PEEK active, DWM does not invoke live peek,
+  // preventing black screens during Alt+Tab and desktop compositing.
+  return;
 }
 
 HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
