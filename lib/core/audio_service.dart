@@ -29,6 +29,7 @@ class AudioService {
 
   static String? _resolvedResamplerFilter;
   static bool _resamplerProbed = false;
+  static AudioService? instance;
 
   Future<void> restartApp() async {
     exit(0);
@@ -46,6 +47,7 @@ class AudioService {
   void Function()? onPlayPause;
 
   AudioService() {
+    instance = this;
     LoggerHelper.write('AudioService: Constructing Player...');
     player = Player();
     _initPlayer();
@@ -517,9 +519,23 @@ class AudioService {
     await player.stop();
   }
 
-  void dispose() {
+  Future<void> dispose() async {
     _liveEqThrottleTimer?.cancel();
-    player.dispose();
+    try {
+      await player.setRawProperty('audio-stream-silence', 'no');
+    } catch (_) {}
+    try {
+      await player.setMediaSession(null);
+    } catch (_) {}
+    try {
+      await player.stop();
+    } catch (_) {}
+    try {
+      await player.dispose();
+    } catch (_) {}
+    if (identical(instance, this)) {
+      instance = null;
+    }
   }
 
   // --- Advanced DSP Settings Pipeline ---

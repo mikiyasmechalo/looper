@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'audio_service.dart';
@@ -10,7 +11,7 @@ final rootNavigatorKey = GlobalKey<NavigatorState>();
 
 final audioServiceProvider = Provider<AudioService>((ref) {
   final service = AudioService();
-  ref.onDispose(() => service.dispose());
+  ref.onDispose(() => unawaited(service.dispose()));
   return service;
 });
 

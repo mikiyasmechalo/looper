@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'package:path_provider/path_provider.dart';
 import 'dart:io';
 
+import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:system_tray/system_tray.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'audio_service.dart';
 import 'logger_helper.dart';
 import 'db_service.dart';
+import 'single_instance_service.dart';
 import 'window_state_service.dart';
 import '../features/library/domain/models/models.dart';
 
@@ -198,6 +201,36 @@ class SystemTrayService {
         }
       } catch (_) {}
     }
+    // Gracefully stop audio playback and release WASAPI endpoint
+    try {
+      if (AudioService.instance != null) {
+        await AudioService.instance!.dispose().timeout(
+          const Duration(milliseconds: 1500),
+          onTimeout: () {
+            LoggerHelper.write('AudioService: shutdown timed out on quit');
+          },
+        );
+      }
+    } catch (e, s) {
+      LoggerHelper.write('Failed to dispose AudioService on quit', e, s);
+    }
+
+    // Cleanly unregister OS global hotkeys
+    try {
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        await hotKeyManager.unregisterAll();
+      }
+    } catch (e, s) {
+      LoggerHelper.write('Failed to unregister hotkeys on quit', e, s);
+    }
+
+    // Close Single Instance IPC server socket
+    try {
+      await SingleInstanceService.dispose();
+    } catch (e, s) {
+      LoggerHelper.write('Failed to dispose SingleInstanceService on quit', e, s);
+    }
+
     try {
       await _destroyTray();
     } catch (e, s) {
