@@ -343,8 +343,22 @@ bool TaskbarManager::HandleCommand(WPARAM wparam, LPARAM lparam) {
 }
 
 void TaskbarManager::HandleSendIconicThumbnail(int max_w, int max_h) {
-  int target_w = (max_w > 0) ? (std::min)(max_w, 280) : 280;
-  int target_h = (max_h > 0) ? (std::min)(max_h, 110) : 110;
+  // Always maintain the card's wide aspect ratio (280x110) so the album art,
+  // title, artist, album, and progress bar are never squished or clipped into just an image.
+  int target_w = 280;
+  int target_h = 110;
+
+  if (max_w > 280 && max_h > 110) {
+    double aspect = 280.0 / 110.0;
+    target_w = max_w;
+    target_h = (int)(target_w / aspect);
+    if (target_h > max_h) {
+      target_h = max_h;
+      target_w = (int)(target_h * aspect);
+    }
+    if (target_w < 280) target_w = 280;
+    if (target_h < 110) target_h = 110;
+  }
 
   HBITMAP hBmp = CreateThumbnailBitmap(target_w, target_h);
   if (hBmp && hwnd_) {
@@ -513,6 +527,7 @@ HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
 
   int text_x = art_x + art_size + (int)(14 * scale);
   int text_w = target_w - text_x - (int)(14 * scale);
+  if (text_w < 50) text_w = 50;
 
   HFONT hTitleFont = CreateFontW(
       (int)(15 * scale), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
