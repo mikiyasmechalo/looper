@@ -93,6 +93,22 @@ void TaskbarManager::OnTaskbarButtonCreated() {
   BOOL enable = TRUE;
   DwmSetWindowAttribute(hwnd_, DWMWA_FORCE_ICONIC_REPRESENTATION, &enable, sizeof(enable));
   DwmSetWindowAttribute(hwnd_, DWMWA_HAS_ICONIC_BITMAP, &enable, sizeof(enable));
+
+  BOOL disallow = is_mini_player_ ? TRUE : FALSE;
+  DwmSetWindowAttribute(hwnd_, DWMWA_DISALLOW_PEEK, &disallow, sizeof(disallow));
+  DwmSetWindowAttribute(hwnd_, DWMWA_EXCLUDED_FROM_PEEK, &disallow, sizeof(disallow));
+
+  DwmInvalidateIconicBitmaps(hwnd_);
+}
+
+void TaskbarManager::SetMiniPlayerMode(bool is_mini) {
+  is_mini_player_ = is_mini;
+  if (!hwnd_) return;
+
+  BOOL disallow = is_mini ? TRUE : FALSE;
+  DwmSetWindowAttribute(hwnd_, DWMWA_DISALLOW_PEEK, &disallow, sizeof(disallow));
+  DwmSetWindowAttribute(hwnd_, DWMWA_EXCLUDED_FROM_PEEK, &disallow, sizeof(disallow));
+
   DwmInvalidateIconicBitmaps(hwnd_);
 }
 
@@ -106,12 +122,33 @@ void TaskbarManager::SetupMethodChannel(flutter::BinaryMessenger* messenger) {
   channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() == "setMiniPlayerMode") {
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("isMini"));
+            if (it != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it->second)) {
+                this->SetMiniPlayerMode(*val);
+              }
+            }
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
         if (call.method_name() == "updateTaskbarControls") {
           const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
           if (args) {
             bool is_playing = false;
             bool can_prev = true;
             bool can_next = true;
+
+            auto it_mini = args->find(flutter::EncodableValue("isMiniPlayer"));
+            if (it_mini != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it_mini->second)) {
+                this->SetMiniPlayerMode(*val);
+              }
+            }
 
             auto it_playing = args->find(flutter::EncodableValue("isPlaying"));
             if (it_playing != args->end()) {
@@ -317,20 +354,77 @@ void TaskbarManager::HandleSendIconicThumbnail(int max_w, int max_h) {
 }
 
 void TaskbarManager::HandleSendIconicLivePreview(int max_w, int max_h) {
-  int target_h = (max_h > 0) ? (std::min)(max_h, 330) : 220;
-  int target_w = (int)(target_h * (280.0 / 110.0));
-  if (max_w > 0 && target_w > max_w) {
-    target_w = max_w;
-    target_h = (int)(target_w * (110.0 / 280.0));
+  // If in mini player mode, do not show live preview (Aero Peek is disallowed)
+  if (!hwnd_ || is_mini_player_) {
+    return;
   }
-  if (target_w < 280) target_w = 280;
-  if (target_h < 110) target_h = 110;
 
-  HBITMAP hBmp = CreateThumbnailBitmap(target_w, target_h);
-  if (hBmp && hwnd_) {
-    DwmSetIconicLivePreviewBitmap(hwnd_, hBmp, nullptr, 0);
+  // If the window is minimized, do not render a live preview
+  if (IsIconic(hwnd_)) {
+    return;
+  }
+
+  RECT rcClient = {0};
+  if (!GetClientRect(hwnd_, &rcClient)) {
+    return;
+  }
+
+  int width = rcClient.right - rcClient.left;
+  int height = rcClient.bottom - rcClient.top;
+
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+
+  HDC hdcScreen = GetDC(NULL);
+  HDC memDC = CreateCompatibleDC(hdcScreen);
+
+  BITMAPINFO bmi = {};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = width;
+  bmi.bmiHeader.biHeight = -height; // Top-down DIB
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+
+  void* pBits = nullptr;
+  HBITMAP hBmp = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &pBits, NULL, 0);
+
+  if (hBmp) {
+    HBITMAP hOldBmp = (HBITMAP)SelectObject(memDC, hBmp);
+
+    // Try capturing using PrintWindow with PW_RENDERFULLCONTENT (0x2)
+    BOOL printed = PrintWindow(hwnd_, memDC, PW_RENDERFULLCONTENT);
+
+    // If parent PrintWindow didn't capture or returned false, try on the Flutter child window
+    if (!printed) {
+      HWND hwndChild = GetWindow(hwnd_, GW_CHILD);
+      if (hwndChild) {
+        printed = PrintWindow(hwndChild, memDC, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+      }
+    }
+
+    // Fallback: BitBlt if visible on screen
+    if (!printed) {
+      HDC hdcWnd = GetDC(hwnd_);
+      if (hdcWnd) {
+        BitBlt(memDC, 0, 0, width, height, hdcWnd, 0, 0, SRCCOPY);
+        ReleaseDC(hwnd_, hdcWnd);
+        printed = TRUE;
+      }
+    }
+
+    SelectObject(memDC, hOldBmp);
+
+    if (printed) {
+      DwmSetIconicLivePreviewBitmap(hwnd_, hBmp, nullptr, 0);
+    }
+
     DeleteObject(hBmp);
   }
+
+  DeleteDC(memDC);
+  ReleaseDC(NULL, hdcScreen);
 }
 
 HBITMAP TaskbarManager::CreateThumbnailBitmap(int target_w, int target_h) {
