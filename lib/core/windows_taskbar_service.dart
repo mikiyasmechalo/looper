@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 
@@ -61,15 +60,6 @@ class WindowsTaskbarService {
       },
     );
 
-    _ref.listen<MiniPlayerMode>(miniPlayerModeProvider, (prev, next) {
-      final isMini = next != MiniPlayerMode.none;
-      _setMiniPlayerMode(isMini);
-    });
-
-    // Initial mini player sync
-    final isMiniInitial = _ref.read(miniPlayerModeProvider) != MiniPlayerMode.none;
-    _setMiniPlayerMode(isMiniInitial);
-
     // Initial sync
     syncState(_ref.read(playbackProvider));
   }
@@ -118,12 +108,10 @@ class WindowsTaskbarService {
     }
 
     try {
-      final isMini = _ref.read(miniPlayerModeProvider) != MiniPlayerMode.none;
       await _channel.invokeMethod('updateTaskbarControls', {
         'isPlaying': isPlaying,
         'canSkipPrev': canSkipPrev,
         'canSkipNext': canSkipNext,
-        'isMiniPlayer': isMini,
         'title': song?.title ?? (isPlaying ? 'Playing Track' : 'No Track Playing'),
         'artist': song?.artist ?? 'Looper Player',
         'album': song?.album ?? '',
@@ -136,15 +124,6 @@ class WindowsTaskbarService {
       });
     } catch (e) {
       debugPrint('[WindowsTaskbarService] Error updating taskbar controls: $e');
-    }
-  }
-
-  Future<void> _setMiniPlayerMode(bool isMini) async {
-    if (kIsWeb || !Platform.isWindows) return;
-    try {
-      await _channel.invokeMethod('setMiniPlayerMode', {'isMini': isMini});
-    } catch (e) {
-      debugPrint('[WindowsTaskbarService] Error setting mini player mode: $e');
     }
   }
 

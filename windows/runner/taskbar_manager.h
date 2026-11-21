@@ -27,18 +27,6 @@
 #define DWMWA_HAS_ICONIC_BITMAP 10
 #endif
 
-#ifndef DWMWA_DISALLOW_PEEK
-#define DWMWA_DISALLOW_PEEK 11
-#endif
-
-#ifndef DWMWA_EXCLUDED_FROM_PEEK
-#define DWMWA_EXCLUDED_FROM_PEEK 12
-#endif
-
-#ifndef PW_RENDERFULLCONTENT
-#define PW_RENDERFULLCONTENT 0x00000002
-#endif
-
 class TaskbarManager {
  public:
   static TaskbarManager& GetInstance();
@@ -48,7 +36,6 @@ class TaskbarManager {
   void Shutdown();
 
   void OnTaskbarButtonCreated();
-  void SetMiniPlayerMode(bool is_mini);
   bool HandleCommand(WPARAM wparam, LPARAM lparam);
   void HandleSendIconicThumbnail(int max_w, int max_h);
   void HandleSendIconicLivePreview(int max_w, int max_h);
@@ -76,7 +63,6 @@ class TaskbarManager {
 
   bool initialized_ = false;
   bool buttons_added_ = false;
-  bool is_mini_player_ = false;
   bool is_playing_ = false;
   bool can_prev_ = true;
   bool can_next_ = true;

@@ -334,14 +334,6 @@ void main() {
       // target = (16.0 + 0 - 300.0 + 36.0) = -248.0 -> clamped to 0.0
       expect(computeQueueTarget(10, false), equals(0.0));
     });
-
-    test('MiniPlayerMode flags correctly differentiate mini modes for Taskbar Peek suppression', () {
-      bool isMini(MiniPlayerMode mode) => mode != MiniPlayerMode.none;
-
-      expect(isMini(MiniPlayerMode.none), isFalse);
-      expect(isMini(MiniPlayerMode.miniPlayer), isTrue);
-      expect(isMini(MiniPlayerMode.cornerWidget), isTrue);
-    });
   });
 }
 
