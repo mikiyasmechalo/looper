@@ -560,7 +560,7 @@ class _SidebarSetupDialogState extends ConsumerState<SidebarSetupDialog> {
           onChanged: (v) => _toggleHomeSection('top_songs', v),
         ),
         _buildItem(
-          label: 'Newly Added',
+          label: 'Recently Added',
           subtitle: 'Recently added tracks to your library',
           icon: LucideIcons.calendarPlus,
           value: _homeNewlyAdded,

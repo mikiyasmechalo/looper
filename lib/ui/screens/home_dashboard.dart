@@ -1200,7 +1200,7 @@ class HomeDashboard extends ConsumerWidget {
           children: [
             _buildSectionHeader(
               context,
-              title: 'Newly Added',
+              title: 'Recently Added',
               isNarrow: isNarrow,
               onViewAll: () {
                 final smartPlaylists = ref.read(smartPlaylistsProvider).value ?? [];
@@ -1228,7 +1228,7 @@ class HomeDashboard extends ConsumerWidget {
               onShuffle: () {
                 ref
                     .read(playbackProvider.notifier)
-                    .playShuffled(displaySongs, queueName: 'Newly Added');
+                    .playShuffled(displaySongs, queueName: 'Recently Added');
               },
             ),
             const SizedBox(height: 12),
@@ -1267,7 +1267,7 @@ class HomeDashboard extends ConsumerWidget {
                             ref.read(playbackProvider.notifier).setPlaylist(
                               displaySongs,
                               initialIndex: index,
-                              queueName: 'Newly Added',
+                              queueName: 'Recently Added',
                             );
                           },
                           borderRadius: BorderRadius.circular(16),

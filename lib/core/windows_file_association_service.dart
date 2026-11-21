@@ -108,6 +108,49 @@ class WindowsFileAssociationService {
         '/f',
       ]);
 
+      await _runReg([
+        'add',
+        r'HKCU\Software\Classes\Looper.AudioFile\shell\Looper.Enqueue',
+        '/ve',
+        '/t',
+        'REG_SZ',
+        '/d',
+        'Add to Looper Queue',
+        '/f',
+      ]);
+      await _runReg([
+        'add',
+        r'HKCU\Software\Classes\Looper.AudioFile\shell\Looper.Enqueue',
+        '/v',
+        'MultiSelectModel',
+        '/t',
+        'REG_SZ',
+        '/d',
+        'Player',
+        '/f',
+      ]);
+      await _runReg([
+        'add',
+        r'HKCU\Software\Classes\Looper.AudioFile\shell\Looper.Enqueue',
+        '/v',
+        'Icon',
+        '/t',
+        'REG_SZ',
+        '/d',
+        '"$exePath"',
+        '/f',
+      ]);
+      await _runReg([
+        'add',
+        r'HKCU\Software\Classes\Looper.AudioFile\shell\Looper.Enqueue\command',
+        '/ve',
+        '/t',
+        'REG_SZ',
+        '/d',
+        '"$exePath" "--enqueue" "%1"',
+        '/f',
+      ]);
+
       // Remove legacy or duplicate HKCU ProgID open and enqueue verbs if present,
       // as they have been unified to Looper.Play and Looper.Enqueue.
       await _runReg([

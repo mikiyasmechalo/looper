@@ -458,6 +458,11 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
         await _ref.read(settingsProvider.notifier).updateLibraryFolders(cleanRoots);
       }
 
+      // Purge any non-library external tracks that leaked into the database
+      if (cleanRoots.isNotEmpty) {
+        await syncSongsWithFolders(cleanRoots);
+      }
+
       for (int i = 0; i < cleanRoots.length; i++) {
         final folder = cleanRoots[i];
         if (Directory(folder).existsSync()) {
@@ -485,6 +490,8 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
           );
         }
       }
+
+      await cleanupEmptyArtistsAndAlbums();
 
       if (showVisualIndicator) {
         state = state.copyWith(isScanning: false, scanStatus: null, scanProgress: 0, scanTotal: 0);
@@ -701,29 +708,58 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
       if (songsToDelete.isNotEmpty) {
         final idsToDelete = songsToDelete.map((s) => s.id).toList();
         await DbService.isar.songs.deleteAll(idsToDelete);
+      }
 
-        
-        // Clean up empty albums & artists
+      // Clean up empty albums & artists
+      final remainingSongs = await DbService.isar.songs.where().findAll();
+      final activeAlbumNames = remainingSongs.map((s) => s.album).whereType<String>().toSet();
+      final activeArtistNames = <String>{};
+      for (final s in remainingSongs) {
+        if (s.artist != null && s.artist!.isNotEmpty) activeArtistNames.add(s.artist!);
+        if (s.albumArtist != null && s.albumArtist!.isNotEmpty) activeArtistNames.add(s.albumArtist!);
+      }
+      
+      // Load all albums and artists
+      final allAlbums = await DbService.isar.albums.where().findAll();
+      final albumsToDelete = allAlbums.where((a) => !activeAlbumNames.contains(a.name)).map((a) => a.id).toList();
+      if (albumsToDelete.isNotEmpty) {
+        await DbService.isar.albums.deleteAll(albumsToDelete);
+      }
+
+      final allArtists = await DbService.isar.artists.where().findAll();
+      final artistsToDelete = allArtists.where((art) => !activeArtistNames.contains(art.name)).map((art) => art.id).toList();
+      if (artistsToDelete.isNotEmpty) {
+        await DbService.isar.artists.deleteAll(artistsToDelete);
+      }
+    });
+  }
+
+  Future<void> cleanupEmptyArtistsAndAlbums() async {
+    try {
+      await DbService.isar.writeTxn(() async {
         final remainingSongs = await DbService.isar.songs.where().findAll();
-        final activeAlbumNames = remainingSongs.map((s) => s.album).toSet();
-        final activeArtistNames = remainingSongs.map((s) => s.artist).toSet();
-        
-        // Load all albums and artists
+        final activeAlbumNames = remainingSongs.map((s) => s.album).whereType<String>().toSet();
+        final activeArtistNames = <String>{};
+        for (final s in remainingSongs) {
+          if (s.artist != null && s.artist!.isNotEmpty) activeArtistNames.add(s.artist!);
+          if (s.albumArtist != null && s.albumArtist!.isNotEmpty) activeArtistNames.add(s.albumArtist!);
+        }
+
         final allAlbums = await DbService.isar.albums.where().findAll();
         final albumsToDelete = allAlbums.where((a) => !activeAlbumNames.contains(a.name)).map((a) => a.id).toList();
         if (albumsToDelete.isNotEmpty) {
           await DbService.isar.albums.deleteAll(albumsToDelete);
-
         }
 
         final allArtists = await DbService.isar.artists.where().findAll();
         final artistsToDelete = allArtists.where((art) => !activeArtistNames.contains(art.name)).map((art) => art.id).toList();
         if (artistsToDelete.isNotEmpty) {
           await DbService.isar.artists.deleteAll(artistsToDelete);
-
         }
-      }
-    });
+      });
+    } catch (e) {
+      LoggerHelper.write('LibraryNotifier.cleanupEmptyArtistsAndAlbums error: $e');
+    }
   }
 
   @override

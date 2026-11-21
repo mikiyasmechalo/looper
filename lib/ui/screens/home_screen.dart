@@ -110,10 +110,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         notifier.enqueueFromFiles(files);
         _showEnqueueToast(files.length);
       } else {
-        notifier.playFromFile(files.first);
+        notifier.playFromFiles(files);
         if (files.length > 1) {
-          notifier.enqueueFromFiles(files.sublist(1));
-          _showEnqueueToast(files.length - 1);
+          _showEnqueueToast(files.length);
         }
       }
     });

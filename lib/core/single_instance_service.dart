@@ -186,13 +186,18 @@ class SingleInstanceService {
   static Timer? _burstTimer;
   static String? _burstAction;
   static final List<String> _burstFiles = [];
+  static DateTime? _lastPlayDispatchedAt;
 
   static void _handleIncomingAction(String action, List<String> files) {
     // Bring window to foreground
     try {
       windowManager.show();
       windowManager.focus();
-      windowManager.restore();
+      windowManager.isMinimized().then((minimized) {
+        if (minimized) {
+          windowManager.restore();
+        }
+      }).catchError((_) {});
     } catch (_) {}
 
     final validAudioFiles = files.where(isAudioFile).toList();
@@ -208,15 +213,27 @@ class SingleInstanceService {
     // When multiple files are selected in Windows Explorer, Explorer may launch
     // multiple secondary processes in rapid succession (one per file).
     // Aggregate files within a short burst window so they are dispatched together.
-    _burstAction ??= action;
+    String effectiveAction = action;
+    if (effectiveAction == 'play' && _lastPlayDispatchedAt != null) {
+      final elapsed = DateTime.now().difference(_lastPlayDispatchedAt!);
+      if (elapsed < const Duration(milliseconds: 2500)) {
+        effectiveAction = 'enqueue';
+      }
+    }
+
+    _burstAction ??= effectiveAction;
     _burstFiles.addAll(validAudioFiles);
 
     _burstTimer?.cancel();
-    _burstTimer = Timer(const Duration(milliseconds: 200), () {
+    _burstTimer = Timer(const Duration(milliseconds: 450), () {
       final act = _burstAction ?? 'play';
       final aggregated = List<String>.from(_burstFiles);
       _burstAction = null;
       _burstFiles.clear();
+
+      if (act == 'play') {
+        _lastPlayDispatchedAt = DateTime.now();
+      }
 
       if (_actionCallback != null) {
         _actionCallback!(act, aggregated);

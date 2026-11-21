@@ -231,6 +231,61 @@ class _QueueViewState extends ConsumerState<QueueView> {
                       scrollController: _scrollController,
                       buildDefaultDragHandles: false,
                       itemExtent: kItemHeight,
+                      proxyDecorator: (child, index, animation) {
+                        return AnimatedBuilder(
+                          animation: animation,
+                          builder: (context, child) {
+                            final animValue = Curves.easeInOut.transform(animation.value);
+                            final theme = Theme.of(context);
+                            final isDynamic = ref.watch(settingsProvider.select((s) => s.enableDynamicTheming));
+                            final primary = theme.colorScheme.primary;
+
+                            final Color cardColor = isDynamic
+                                ? Color.alphaBlend(
+                                    primary.withValues(alpha: 0.28),
+                                    const Color(0xFF1E1E22).withValues(alpha: 0.95),
+                                  )
+                                : Color.alphaBlend(
+                                    primary.withValues(alpha: 0.15),
+                                    const Color(0xFF28282D).withValues(alpha: 0.98),
+                                  );
+
+                            return Material(
+                              color: Colors.transparent,
+                              elevation: 0,
+                              child: Stack(
+                                children: [
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    top: 0,
+                                    bottom: 8,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: cardColor,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: primary.withValues(alpha: isDynamic ? 0.45 : 0.35),
+                                          width: 1,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: 0.4 * animValue),
+                                            blurRadius: 16 * animValue,
+                                            offset: Offset(0, 4 * animValue),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  child!,
+                                ],
+                              ),
+                            );
+                          },
+                          child: child,
+                        );
+                      },
                       padding: EdgeInsets.only(
                         left: 24,
                         right: 24,

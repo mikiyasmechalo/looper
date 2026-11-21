@@ -1264,7 +1264,10 @@ class _QueueDrawerState extends ConsumerState<_QueueDrawer> {
               ),
               const SizedBox(width: 8),
               GestureDetector(
-                onTap: () => setState(() => _isCompact = !_isCompact),
+                onTap: () {
+                  setState(() => _isCompact = !_isCompact);
+                  _scrollToCurrent();
+                },
                 behavior: HitTestBehavior.opaque,
                 child: Container(
                   padding: const EdgeInsets.symmetric(

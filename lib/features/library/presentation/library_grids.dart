@@ -1447,7 +1447,17 @@ class _ArtistsGridState extends ConsumerState<ArtistsGrid> {
 
     return artistsAsync.when(
       data: (raw) {
-        final artists = _sort(raw, sortOpt, allSongs, sortAsc);
+        final songCounts = <String, int>{};
+        for (final song in allSongs) {
+          final names = <String>{};
+          if (song.artist != null && song.artist!.isNotEmpty) names.add(song.artist!);
+          if (song.albumArtist != null && song.albumArtist!.isNotEmpty) names.add(song.albumArtist!);
+          for (final name in names) {
+            songCounts[name] = (songCounts[name] ?? 0) + 1;
+          }
+        }
+        final validArtists = raw.where((a) => (songCounts[a.name] ?? 0) > 0).toList();
+        final artists = _sort(validArtists, sortOpt, allSongs, sortAsc);
         return Column(
           children: [
             Padding(

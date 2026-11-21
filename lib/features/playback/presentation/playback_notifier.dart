@@ -38,6 +38,8 @@ import 'package:looper_player/features/playback/presentation/lyrics_notifier.dar
 import 'package:looper_player/features/playback/presentation/equalizer_notifier.dart';
 
 import 'package:metadata_god/metadata_god.dart';
+import 'package:audiotags/audiotags.dart' as audiotags;
+import 'package:looper_player/features/playback/data/metadata_service.dart';
 
 import 'package:isar/isar.dart';
 
@@ -1084,7 +1086,61 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
   }
 
   Future<void> deleteQueue(String name) async {
-    await _queueRepo.delete(name);
+    final isDeletingActive = (_activeQueueName == name);
+
+    if (isDeletingActive) {
+      final wasPlaying = state.isPlaying;
+      final allQueues = await _queueRepo.loadAll();
+      final currentIdx = allQueues.indexWhere((q) => q.name == name);
+      final remaining = allQueues.where((q) => q.name != name).toList();
+
+      await _queueRepo.delete(name);
+
+      // Reset active credentials so switching does not resurrect the deleted queue
+      _activeQueueName = '';
+      _playlist = [];
+      _originalPlaylist = [];
+      _currentIndex = 0;
+      _manualQueueCount = 0;
+
+      if (remaining.isNotEmpty) {
+        // Go to the next queue in the list (or the previous one if last was deleted)
+        final targetIdx = (currentIdx >= 0 && currentIdx < remaining.length)
+            ? currentIdx
+            : remaining.length - 1;
+        final nextQueue = remaining[targetIdx];
+        await switchToSavedQueue(nextQueue);
+      } else {
+        // Fallback: load 'All Songs' if available or stop playback
+        final allSongs = await DbService.isar.songs.where().findAll();
+        if (allSongs.isNotEmpty) {
+          _activeQueueName = QueueRepository.allSongsQueueName;
+          _playlist = allSongs;
+          _originalPlaylist = List.from(allSongs);
+          _currentIndex = 0;
+          state = state.copyWith(
+            queue: List.from(_playlist),
+            currentSong: allSongs.first,
+          );
+          await ref
+              .read(settingsProvider.notifier)
+              .updateActiveQueueName(QueueRepository.allSongsQueueName);
+          await play(allSongs.first, play: wasPlaying);
+          await _saveQueueState();
+        } else {
+          await ref.read(audioServiceProvider).pause();
+          state = state.copyWith(
+            queue: [],
+            currentSong: null,
+            isPlaying: false,
+          );
+          await ref.read(settingsProvider.notifier).updateActiveQueueName('');
+          await _saveQueueState();
+        }
+      }
+    } else {
+      await _queueRepo.delete(name);
+    }
   }
 
   /// Starts playback of [songs] in a fully shuffled order, including a
@@ -1418,8 +1474,6 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
           .pathEqualTo(song.path)
           .findFirst();
 
-      final songToUpdate = dbSong ?? song;
-
       if (dbSong != null) {
         song.id = dbSong.id;
 
@@ -1428,11 +1482,9 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
         song.playCount = dbSong.playCount;
 
         song.lastPlayed = dbSong.lastPlayed;
-      } else {
-        song.id = songToUpdate.id;
-      }
 
-      await DbService.isar.songs.put(songToUpdate);
+        await DbService.isar.songs.put(dbSong);
+      }
     });
 
     if (play) {
@@ -1440,7 +1492,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
     }
 
     if (settings.persistQueue) {
-      await ref.read(settingsProvider.notifier).updateLastPlayedSong(song.id);
+      await ref.read(settingsProvider.notifier).updateLastPlayedSong(song.id > 0 ? song.id : null);
     }
 
     final idx = _playlist.indexWhere((s) => s.path == song.path);
@@ -2026,45 +2078,99 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
     String? genre;
 
+    Metadata? metadata;
     try {
-      final metadata = await MetadataGod.readMetadata(file: path);
-
-      title = metadata.title;
-
-      artist = metadata.artist;
-
-      album = metadata.album;
-
-      albumArtist = metadata.albumArtist;
-
-      duration = metadata.durationMs?.toInt();
-
-      trackNumber = metadata.trackNumber;
-
-      trackTotal = metadata.trackTotal;
-
-      discNumber = metadata.discNumber;
-
-      discTotal = metadata.discTotal;
-
-      year = metadata.year;
-
-      genre = metadata.genre;
-
-      if (metadata.picture != null) {
-        final scanner = LibraryScanner();
-
-        artPath = await scanner.saveAlbumArt(
-          metadata.album ?? 'unknown',
-
-          metadata.picture!.data,
-        );
-      }
+      metadata = await MetadataGod.readMetadata(
+        file: path,
+      ).timeout(const Duration(milliseconds: 800));
     } catch (_) {}
+
+    title = (metadata?.title != null && metadata!.title!.trim().isNotEmpty)
+        ? metadata.title!.trim()
+        : null;
+    artist = (metadata?.artist != null &&
+            metadata!.artist!.trim().isNotEmpty &&
+            metadata.artist != 'Unknown Artist')
+        ? metadata.artist!.trim()
+        : null;
+    album = (metadata?.album != null &&
+            metadata!.album!.trim().isNotEmpty &&
+            metadata.album != 'Unknown Album')
+        ? metadata.album!.trim()
+        : null;
+    albumArtist = metadata?.albumArtist;
+    duration = metadata?.durationMs?.toInt();
+    trackNumber = metadata?.trackNumber;
+    trackTotal = metadata?.trackTotal;
+    discNumber = metadata?.discNumber;
+    discTotal = metadata?.discTotal;
+    year = metadata?.year;
+    genre = metadata?.genre;
+
+    // Fallback or supplement with AudioTags if metadata_god failed or missing title/artist/duration
+    if (metadata == null ||
+        title == null ||
+        artist == null ||
+        album == null ||
+        duration == null) {
+      try {
+        final tag = await audiotags.AudioTags.read(path);
+        if (tag != null) {
+          title ??= (tag.title != null && tag.title!.trim().isNotEmpty)
+              ? tag.title!.trim()
+              : null;
+          artist ??= (tag.trackArtist != null && tag.trackArtist!.trim().isNotEmpty)
+              ? tag.trackArtist!.trim()
+              : ((tag.albumArtist != null && tag.albumArtist!.trim().isNotEmpty)
+                  ? tag.albumArtist!.trim()
+                  : null);
+          album ??= (tag.album != null && tag.album!.trim().isNotEmpty)
+              ? tag.album!.trim()
+              : null;
+          albumArtist ??= tag.albumArtist;
+          genre ??= tag.genre;
+          trackNumber ??= tag.trackNumber;
+          trackTotal ??= tag.trackTotal;
+          discNumber ??= tag.discNumber;
+          discTotal ??= tag.discTotal;
+          year ??= tag.year;
+          duration ??= tag.duration != null ? (tag.duration! * 1000).toInt() : null;
+
+          if (metadata?.picture == null && tag.pictures.isNotEmpty) {
+            try {
+              final scanner = LibraryScanner();
+              artPath = await scanner.saveAlbumArt(
+                album ?? 'unknown',
+                tag.pictures.first.bytes,
+              );
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (artPath == null && metadata?.picture != null) {
+      try {
+        final scanner = LibraryScanner();
+        artPath = await scanner.saveAlbumArt(
+          album ?? 'unknown',
+          metadata!.picture!.data,
+        );
+      } catch (_) {}
+    }
+
+    String? lyrics;
+    try {
+      lyrics = await MetadataService.getEmbeddedLyrics(path);
+    } catch (_) {}
+
+    final filename = path.split(Platform.pathSeparator).last;
+    final dotIdx = filename.lastIndexOf('.');
+    final fallbackTitle = dotIdx > 0 ? filename.substring(0, dotIdx) : filename;
 
     final song = Song()
       ..path = path
-      ..title = title ?? path.split(Platform.pathSeparator).last
+      ..title = title ?? fallbackTitle
       ..artist = artist ?? 'Unknown Artist'
       ..album = album ?? 'Unknown Album'
       ..albumArtist = albumArtist
@@ -2075,6 +2181,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
       ..discTotal = discTotal
       ..year = year
       ..genre = genre
+      ..lyrics = lyrics
       ..artPath = artPath
       ..dateAdded = DateTime.now();
 
@@ -2913,20 +3020,17 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
     // Toggle and persist
 
     final newFavoriteState = !song.isFavorite;
+    song.isFavorite = newFavoriteState;
 
-    await DbService.isar.writeTxn(() async {
-      song.isFavorite = newFavoriteState;
+    if (song.id > 0) {
+      await DbService.isar.writeTxn(() async {
+        await DbService.isar.songs.put(song);
+      });
+    }
 
-      await DbService.isar.songs.put(song);
-    });
-
-    // Read a fresh instance back from DB to guarantee a new object reference
-
-    // so Riverpod's select((s) => s.currentSong) detects the identity change
-
-    // and rebuilds widgets (the like button, notification etc.)
-
-    final freshSong = await DbService.isar.songs.get(song.id) ?? song;
+    final freshSong = song.id > 0
+        ? (await DbService.isar.songs.get(song.id) ?? song)
+        : song;
 
     // Sync the in-memory playlist entry too
 
@@ -3903,11 +4007,16 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
   Future<void> syncQueueWithAvailableSongs(List<Song> availableSongs) async {
     if (_playlist.isEmpty && state.queue.isEmpty) return;
 
+    // Never purge the dedicated External queue when the library updates or is re-sorted
+    if (_activeQueueName == 'External') return;
+
     final availableIdSet = availableSongs.map((s) => s.id).toSet();
 
     final missingIds = <int>{};
 
     for (final s in _playlist) {
+      // Never purge transient external songs (s.id < 0) from the queue
+      if (s.id < 0) continue;
       if (!availableIdSet.contains(s.id)) {
         missingIds.add(s.id);
       }

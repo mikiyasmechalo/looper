@@ -1512,7 +1512,10 @@ class _QueuePanelContentState extends ConsumerState<_QueuePanelContent> {
               Tooltip(
                 message: _isCompact ? 'Normal View' : 'Compact View',
                 child: GestureDetector(
-                  onTap: () => setState(() => _isCompact = !_isCompact),
+                  onTap: () {
+                    setState(() => _isCompact = !_isCompact);
+                    _scrollToCurrent();
+                  },
                   behavior: HitTestBehavior.opaque,
                   child: Container(
                     padding: const EdgeInsets.all(4),

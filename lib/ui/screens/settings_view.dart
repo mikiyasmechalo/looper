@@ -1388,7 +1388,7 @@ class SettingsView extends ConsumerWidget {
       ),
       'newly_added': _HomeSectionItem(
         id: 'newly_added',
-        title: 'Newly Added',
+        title: 'Recently Added',
         subtitle: 'Most recently added songs in your library',
         icon: LucideIcons.history,
         enabled: settings.showHomeNewlyAdded,
