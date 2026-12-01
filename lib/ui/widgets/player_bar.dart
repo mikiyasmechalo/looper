@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/gestures.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:looper_player/core/ui_utils.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
@@ -19,6 +18,7 @@ import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/core/system_tray_service.dart';
 import 'looper_dropdown.dart';
+import 'volume_scroll_listener.dart';
 
 class PlayerBar extends ConsumerWidget {
   const PlayerBar({super.key});
@@ -544,39 +544,35 @@ class _VolumeInlineControl extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
     final colorScheme = Theme.of(context).colorScheme;
-    return ClipRect(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _PlayerBarIconButton(
-            size: 28.0,
-            tooltip: volume == 0 ? 'Unmute' : 'Mute',
-            onTap: () => ref.read(playbackProvider.notifier).toggleMute(),
-            iconBuilder: (context, isHovered) {
-              return SvgPicture.asset(
-                volume == 0
-                    ? 'assets/music_bar_Icons/mute.svg'
-                    : 'assets/music_bar_Icons/volume.svg',
-                width: 12,
-                height: 12,
-                colorFilter: ColorFilter.mode(
+    return VolumeScrollListener(
+      onVolumeDelta: (delta) =>
+          ref.read(playbackProvider.notifier).adjustVolume(delta),
+      child: ClipRect(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PlayerBarIconButton(
+              size: 28.0,
+              tooltip: volume == 0 ? 'Unmute' : 'Mute',
+              onTap: () => ref.read(playbackProvider.notifier).toggleMute(),
+              iconBuilder: (context, isHovered) {
+                return SvgPicture.asset(
                   volume == 0
-                      ? (isHovered ? Colors.white70 : Colors.white38)
-                      : (isHovered ? Colors.white70 : Colors.white),
-                  BlendMode.srcIn,
-                ),
-              );
-            },
-          ),
-          SizedBox(
-            width: 100,
-            child: Listener(
-              onPointerSignal: (event) {
-                if (event is PointerScrollEvent) {
-                  final delta = event.scrollDelta.dy > 0 ? -0.05 : 0.05;
-                  ref.read(playbackProvider.notifier).adjustVolume(delta);
-                }
+                      ? 'assets/music_bar_Icons/mute.svg'
+                      : 'assets/music_bar_Icons/volume.svg',
+                  width: 12,
+                  height: 12,
+                  colorFilter: ColorFilter.mode(
+                    volume == 0
+                        ? (isHovered ? Colors.white70 : Colors.white38)
+                        : (isHovered ? Colors.white70 : Colors.white),
+                    BlendMode.srcIn,
+                  ),
+                );
               },
+            ),
+            SizedBox(
+              width: 100,
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: Platform.isLinux ? 4.0 : 6.0,
@@ -601,8 +597,8 @@ class _VolumeInlineControl extends ConsumerWidget {
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -677,11 +673,14 @@ class _VolumeHoverControlState extends ConsumerState<_VolumeHoverControl> {
   @override
   Widget build(BuildContext context) {
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
-    return MouseRegion(
-      key: _anchorKey,
-      onEnter: (_) => _showOverlay(),
-      onExit: (_) => _scheduleHide(),
-      child: _PlayerBarIconButton(
+    return VolumeScrollListener(
+      onVolumeDelta: (delta) =>
+          ref.read(playbackProvider.notifier).adjustVolume(delta),
+      child: MouseRegion(
+        key: _anchorKey,
+        onEnter: (_) => _showOverlay(),
+        onExit: (_) => _scheduleHide(),
+        child: _PlayerBarIconButton(
         size: 28.0,
         tooltip: volume == 0 ? 'Unmute' : 'Mute',
         onTap: () => ref.read(playbackProvider.notifier).toggleMute(),
@@ -698,8 +697,9 @@ class _VolumeHoverControlState extends ConsumerState<_VolumeHoverControl> {
                   : (isHovered ? Colors.white : Colors.white),
               BlendMode.srcIn,
             ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -725,10 +725,13 @@ class _VolumeHoverPopupState extends ConsumerState<_VolumeHoverPopup> {
   Widget build(BuildContext context) {
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
     final colorScheme = Theme.of(context).colorScheme;
-    return MouseRegion(
-      onEnter: (_) => widget.onHoverChanged(true),
-      onExit: (_) => widget.onHoverChanged(false),
-      child: Material(
+    return VolumeScrollListener(
+      onVolumeDelta: (delta) =>
+          ref.read(playbackProvider.notifier).adjustVolume(delta),
+      child: MouseRegion(
+        onEnter: (_) => widget.onHoverChanged(true),
+        onExit: (_) => widget.onHoverChanged(false),
+        child: Material(
         color: const Color(0xFF2A2A2A),
         elevation: 12,
         borderRadius: BorderRadius.circular(12),
@@ -789,6 +792,7 @@ class _VolumeHoverPopupState extends ConsumerState<_VolumeHoverPopup> {
           ),
         ),
       ),
+    ),
     );
   }
 }

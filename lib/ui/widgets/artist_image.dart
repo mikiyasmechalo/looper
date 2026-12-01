@@ -5,6 +5,22 @@ import 'package:looper_player/ui/widgets/optimized_image.dart';
 /// Renders a single artist image or a collage of up to four images
 /// (e.g. when the artist is a collaboration like "A ft. B").
 class ArtistImage extends StatelessWidget {
+  static final Map<String, bool> _fileExistsCache = {};
+
+  /// Clears cached local file-existence checks after artist images are modified.
+  static void clearExistenceCache() => _fileExistsCache.clear();
+
+  static bool _cachedExists(String path) {
+    final cached = _fileExistsCache[path];
+    if (cached != null) return cached;
+    final exists = File(path).existsSync();
+    if (_fileExistsCache.length >= 500) {
+      _fileExistsCache.remove(_fileExistsCache.keys.first);
+    }
+    _fileExistsCache[path] = exists;
+    return exists;
+  }
+
   final List<String>? images;
   final String? imageUrl;
   final String? imagePath;
@@ -33,7 +49,7 @@ class ArtistImage extends StatelessWidget {
     final localPaths = <String>[
       if (images != null)
         for (final path in images!)
-          if (File(path).existsSync()) path,
+          if (_cachedExists(path)) path,
     ];
 
     final Widget content;
@@ -44,6 +60,7 @@ class ArtistImage extends StatelessWidget {
         imagePath: localPaths.first,
         width: width,
         height: height,
+        cacheWidth: 256,
         fit: fit,
         placeholder: placeholder,
       );
@@ -53,6 +70,7 @@ class ArtistImage extends StatelessWidget {
         imagePath: imagePath,
         width: width,
         height: height,
+        cacheWidth: 256,
         fit: fit,
         placeholder: placeholder,
       );

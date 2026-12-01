@@ -34,6 +34,16 @@ final forceWelcomeProvider = StateProvider<bool>((ref) => false);
 
 final showTopSearchProvider = StateProvider<bool>((ref) => false);
 
+enum ExpandedPlayerPanelTab { queue, lyrics }
+
+final expandedPlayerPanelProvider =
+    StateProvider<ExpandedPlayerPanelTab?>((ref) => null);
+
+enum MiniPlayerToggleAction { lyrics, queue }
+
+final miniPlayerPanelCommandProvider =
+    StateProvider<({MiniPlayerToggleAction action, int seq})?>((ref) => null);
+
 /// Which desktop mini-player mode is currently active.
 enum MiniPlayerMode { none, miniPlayer, cornerWidget }
 

@@ -23,6 +23,7 @@ import 'package:looper_player/features/settings/presentation/settings_notifier.d
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
 import 'package:looper_player/ui/widgets/premium_progress_bar.dart';
+import 'package:looper_player/ui/widgets/volume_scroll_listener.dart';
 
 class StandardMiniPlayer extends ConsumerStatefulWidget {
   const StandardMiniPlayer({super.key});
@@ -72,9 +73,8 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
     super.dispose();
   }
 
-  void _onScrollVolume(PointerScrollEvent event) {
+  void _onVolumeDelta(double delta) {
     if (_isHoveringScrollableList) return;
-    final delta = event.scrollDelta.dy < 0 ? 0.05 : -0.05;
     ref.read(playbackProvider.notifier).adjustVolume(delta);
     _triggerVolumeHud();
   }
@@ -447,6 +447,18 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<({MiniPlayerToggleAction action, int seq})?>(
+      miniPlayerPanelCommandProvider,
+      (prev, next) {
+        if (next == null || next.seq == prev?.seq || !mounted) return;
+        if (next.action == MiniPlayerToggleAction.lyrics) {
+          _toggleLyrics();
+        } else {
+          _toggleQueue();
+        }
+      },
+    );
+
     final song = ref.watch(playbackProvider.select((s) => s.currentSong));
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
@@ -456,15 +468,17 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: Listener(
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent) {
-            _onScrollVolume(event);
-          }
-        },
+      body: VolumeScrollListener(
+        onVolumeDelta: _onVolumeDelta,
+        shouldIgnore: () => _isHoveringScrollableList,
         child: GestureDetector(
           onDoubleTap: () => ref.read(miniPlayerOverlayServiceProvider).exit(),
           onPanStart: (details) => windowManager.startDragging(),
+          supportedDevices: const {
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.touch,
+            PointerDeviceKind.stylus,
+          },
           behavior: HitTestBehavior.translucent,
           child: MouseRegion(
             onEnter: (_) => _onHover(true),
@@ -1924,13 +1938,9 @@ class _AlbumArtVolumeControlState
     return MouseRegion(
       onEnter: (_) => _onEnter(),
       onExit: (_) => _onExit(),
-      child: Listener(
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent) {
-            final delta = event.scrollDelta.dy < 0 ? 0.05 : -0.05;
-            ref.read(playbackProvider.notifier).adjustVolume(delta);
-          }
-        },
+      child: VolumeScrollListener(
+        onVolumeDelta: (delta) =>
+            ref.read(playbackProvider.notifier).adjustVolume(delta),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,

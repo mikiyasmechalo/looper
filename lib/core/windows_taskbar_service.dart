@@ -17,6 +17,7 @@ class WindowsTaskbarService {
   bool _isInitialized = false;
   String? _lastArtworkPath;
   Map<String, dynamic>? _cachedArt;
+  final Map<String, Map<String, dynamic>> _artRgbaCache = {};
   Timer? _positionThrottleTimer;
 
   WindowsTaskbarService(this._ref);
@@ -101,7 +102,17 @@ class WindowsTaskbarService {
     // Load artwork bytes if changed
     if (song != null && song.artPath != _lastArtworkPath) {
       _lastArtworkPath = song.artPath;
-      _cachedArt = await _loadArtworkRgba(_lastArtworkPath);
+      if (_lastArtworkPath != null && _artRgbaCache.containsKey(_lastArtworkPath)) {
+        _cachedArt = _artRgbaCache[_lastArtworkPath];
+      } else {
+        _cachedArt = await _loadArtworkRgba(_lastArtworkPath);
+        if (_lastArtworkPath != null && _cachedArt != null) {
+          if (_artRgbaCache.length >= 8) {
+            _artRgbaCache.remove(_artRgbaCache.keys.first);
+          }
+          _artRgbaCache[_lastArtworkPath!] = _cachedArt!;
+        }
+      }
     } else if (song == null) {
       _lastArtworkPath = null;
       _cachedArt = null;

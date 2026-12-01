@@ -4,6 +4,7 @@ import 'package:looper_player/core/tag_writer_service.dart';
 import 'package:looper_player/core/ui_utils.dart';
 import 'package:looper_player/features/library/data/artist_image_service.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
+import 'package:looper_player/ui/widgets/artist_image.dart';
 
 class ArtistRepository {
   /// Consolidates duplicate artist entities that differ only in letter casing
@@ -167,6 +168,7 @@ class ArtistRepository {
       ];
       targetArtist.artistImages = nextImages;
       await DbService.isar.artists.put(targetArtist);
+      ArtistImage.clearExistenceCache();
       UiUtils.evictArtworkCache([oldUrl, effectivePath]);
     });
 

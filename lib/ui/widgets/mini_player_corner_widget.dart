@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math';
 import 'dart:ui';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +21,7 @@ import 'package:looper_player/features/playback/presentation/playback_notifier.d
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
+import 'package:looper_player/ui/widgets/volume_scroll_listener.dart';
 
 enum _ExpandedView { none, queue, lyrics }
 
@@ -78,9 +78,8 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
     super.dispose();
   }
 
-  void _onScrollVolume(PointerScrollEvent event) {
+  void _onVolumeDelta(double delta) {
     if (_isHoveringScrollableList) return;
-    final delta = event.scrollDelta.dy < 0 ? 0.05 : -0.05;
     ref.read(playbackProvider.notifier).adjustVolume(delta);
     _triggerVolumeHud();
   }
@@ -417,6 +416,18 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
   @override
   Widget build(BuildContext context) {
     final isExpanded = _expandedView != _ExpandedView.none;
+    ref.listen<({MiniPlayerToggleAction action, int seq})?>(
+      miniPlayerPanelCommandProvider,
+      (prev, next) {
+        if (next == null || next.seq == prev?.seq || !mounted) return;
+        if (next.action == MiniPlayerToggleAction.lyrics) {
+          _toggleExpanded(_ExpandedView.lyrics);
+        } else {
+          _toggleExpanded(_ExpandedView.queue);
+        }
+      },
+    );
+
     final song = ref.watch(playbackProvider.select((s) => s.currentSong));
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
@@ -425,15 +436,17 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: Listener(
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent) {
-            _onScrollVolume(event);
-          }
-        },
+      body: VolumeScrollListener(
+        onVolumeDelta: _onVolumeDelta,
+        shouldIgnore: () => _isHoveringScrollableList,
         child: GestureDetector(
           onDoubleTap: () => ref.read(miniPlayerOverlayServiceProvider).exit(),
           onPanStart: (details) => windowManager.startDragging(),
+          supportedDevices: const {
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.touch,
+            PointerDeviceKind.stylus,
+          },
           onSecondaryTapDown: (_) =>
               setState(() => _showSnapOverlay = !_showSnapOverlay),
           behavior: HitTestBehavior.translucent,

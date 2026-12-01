@@ -85,6 +85,10 @@ class _KeyboardHandlerState extends ConsumerState<KeyboardHandler> {
         return true;
       }
       if (navState.isPlayerExpanded) {
+        if (ref.read(expandedPlayerPanelProvider) != null) {
+          ref.read(expandedPlayerPanelProvider.notifier).state = null;
+          return true;
+        }
         nav.setPlayerExpansion(false);
         return true;
       }

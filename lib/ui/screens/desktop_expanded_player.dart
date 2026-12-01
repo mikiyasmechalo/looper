@@ -18,6 +18,7 @@ import 'package:looper_player/core/window_state_service.dart';
 import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/app_icons.dart';
 import 'package:looper_player/core/navigation_provider.dart';
+import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/l10n/app_localizations.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
@@ -25,6 +26,7 @@ import 'package:looper_player/ui/widgets/premium_progress_bar.dart';
 import 'package:looper_player/ui/widgets/animated_duration_counter.dart';
 import 'package:looper_player/ui/widgets/song_options_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/looper_dropdown.dart';
+import 'package:looper_player/ui/widgets/volume_scroll_listener.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/playback/presentation/audio_level_provider.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
@@ -38,7 +40,7 @@ import 'package:looper_player/ui/widgets/sleep_timer_sheet_content.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:looper_player/features/playback/presentation/queue_scroll_provider.dart';
 
-enum PlayerPanelTab { queue, lyrics }
+typedef PlayerPanelTab = ExpandedPlayerPanelTab;
 
 /// Below this available width the player switches to the vertical layout.
 const double _verticalBreakpoint = 1360;
@@ -66,15 +68,30 @@ class _DesktopExpandedPlayerState extends ConsumerState<DesktopExpandedPlayer>
   bool _fullscreen = false;
   bool _autoEnteredFullscreen = false;
   ProviderSubscription<bool>? _fullscreenSettingSub;
+  ProviderSubscription<PlayerPanelTab?>? _panelSub;
 
   bool _wasMaximizedBeforeFullscreen = false;
 
   @override
   void initState() {
     super.initState();
+    _openPanel = ref.read(expandedPlayerPanelProvider);
+    if (_openPanel != null) {
+      _lastTab = _openPanel!;
+    }
     windowManager.addListener(this);
     _syncFullscreen();
     _maybeAutoFullscreen();
+    _panelSub = ref.listenManual<PlayerPanelTab?>(
+      expandedPlayerPanelProvider,
+      (prev, next) {
+        if (!mounted || next == _openPanel) return;
+        setState(() {
+          if (next != null) _lastTab = next;
+          _openPanel = next;
+        });
+      },
+    );
     _fullscreenSettingSub = ref.listenManual(
       settingsProvider.select((s) => s.nowPlayingFullscreen),
       (prev, next) {
@@ -97,6 +114,7 @@ class _DesktopExpandedPlayerState extends ConsumerState<DesktopExpandedPlayer>
 
   @override
   void dispose() {
+    _panelSub?.close();
     _fullscreenSettingSub?.close();
     windowManager.removeListener(this);
     if (_autoEnteredFullscreen || _fullscreen) {
@@ -154,17 +172,23 @@ class _DesktopExpandedPlayerState extends ConsumerState<DesktopExpandedPlayer>
       await _exitFullscreen();
     }
     if (!mounted) return;
+    ref.read(expandedPlayerPanelProvider.notifier).state = null;
     ref.read(appNavigationProvider.notifier).setPlayerExpansion(false);
   }
 
   void _togglePanel(PlayerPanelTab tab) {
+    final next = _openPanel == tab ? null : tab;
     setState(() {
       _lastTab = tab;
-      _openPanel = _openPanel == tab ? null : tab;
+      _openPanel = next;
     });
+    ref.read(expandedPlayerPanelProvider.notifier).state = next;
   }
 
-  void _closePanel() => setState(() => _openPanel = null);
+  void _closePanel() {
+    setState(() => _openPanel = null);
+    ref.read(expandedPlayerPanelProvider.notifier).state = null;
+  }
 
   double _panelWidth(double screenWidth) =>
       (screenWidth * 0.29).clamp(300.0, 420.0);
@@ -285,10 +309,13 @@ class _DesktopExpandedPlayerState extends ConsumerState<DesktopExpandedPlayer>
                 onToggleFavorite: notifier.toggleFavorite,
                 onToggleQueue: () => _togglePanel(PlayerPanelTab.queue),
                 onToggleLyrics: () => _togglePanel(PlayerPanelTab.lyrics),
-                onTabChanged: (t) => setState(() {
-                  _lastTab = t;
-                  _openPanel = t;
-                }),
+                onTabChanged: (t) {
+                  setState(() {
+                    _lastTab = t;
+                    _openPanel = t;
+                  });
+                  ref.read(expandedPlayerPanelProvider.notifier).state = t;
+                },
                 onClosePanel: _closePanel,
               ),
             ),
@@ -2353,13 +2380,9 @@ class _VolumeControlState extends ConsumerState<_VolumeControl> {
   @override
   Widget build(BuildContext context) {
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
-    return Listener(
-      onPointerSignal: (event) {
-        if (event is PointerScrollEvent) {
-          final delta = event.scrollDelta.dy > 0 ? -0.05 : 0.05;
-          ref.read(playbackProvider.notifier).adjustVolume(delta);
-        }
-      },
+    return VolumeScrollListener(
+      onVolumeDelta: (delta) =>
+          ref.read(playbackProvider.notifier).adjustVolume(delta),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

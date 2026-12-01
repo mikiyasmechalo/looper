@@ -16,6 +16,7 @@ class AudioService {
   String? _customFilterString;
   String? _lastArtPath;
   MediaSessionArtwork _lastArtwork = MediaSessionArtwork.embedded;
+  String? _lastSessionSignature;
   InterruptionPolicy _interruptionPolicy = InterruptionPolicy.pauseAndResume;
 
   Timer? _liveEqThrottleTimer;
@@ -382,6 +383,12 @@ class AudioService {
         _lastArtwork = MediaSessionArtwork.embedded;
       }
     }
+
+    final signature = '$title|$artist|$album|$artPath|${duration?.inMilliseconds}|$isFavorite';
+    if (signature == _lastSessionSignature) {
+      return;
+    }
+    _lastSessionSignature = signature;
 
     await player.setMediaSession(
       MediaSession(

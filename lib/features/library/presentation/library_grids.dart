@@ -399,6 +399,10 @@ class _AlbumsGridState extends ConsumerState<AlbumsGrid> {
 
                         return GridView.builder(
                           controller: _scrollController,
+                          physics: const AlwaysScrollableScrollPhysics(
+                            parent: BouncingScrollPhysics(),
+                          ),
+                          cacheExtent: 600,
                           padding: padding,
                           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: columnCount,
@@ -407,8 +411,9 @@ class _AlbumsGridState extends ConsumerState<AlbumsGrid> {
                             mainAxisSpacing: spacing,
                           ),
                           itemCount: albums.length,
-                          itemBuilder: (context, index) =>
-                              _AlbumCard(album: albums[index]),
+                          itemBuilder: (context, index) => RepaintBoundary(
+                            child: _AlbumCard(album: albums[index]),
+                          ),
                         );
                       },
                     );
@@ -1563,6 +1568,10 @@ class _ArtistsGridState extends ConsumerState<ArtistsGrid> {
 
                         return GridView.builder(
                           controller: _scrollController,
+                          physics: const AlwaysScrollableScrollPhysics(
+                            parent: BouncingScrollPhysics(),
+                          ),
+                          cacheExtent: 600,
                           padding: padding,
                           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: columnCount,
@@ -1571,7 +1580,9 @@ class _ArtistsGridState extends ConsumerState<ArtistsGrid> {
                             mainAxisSpacing: spacing,
                           ),
                           itemCount: artists.length,
-                          itemBuilder: (context, index) => _ArtistCard(artist: artists[index]),
+                          itemBuilder: (context, index) => RepaintBoundary(
+                            child: _ArtistCard(artist: artists[index]),
+                          ),
                         );
                       },
                     );
@@ -1827,21 +1838,39 @@ class _ArtistCardState extends ConsumerState<_ArtistCard> {
     final cardStyle = CardStyle.values[ref
         .watch(settingsProvider.select((s) => s.artistCardStyleIndex))
         .clamp(0, CardStyle.values.length - 1)];
-    final settings = ref.watch(settingsProvider);
-    final isDynamic = settings.enableDynamicTheming;
-    final useBlur = (settings.enableDynamicTheming || settings.keepBackgroundGradient) &&
-        !settings.disableBlur &&
-        !settings.isBatterySaverActive;
+    final isDynamic = ref.watch(
+      settingsProvider.select((s) => s.enableDynamicTheming),
+    );
+    final keepGradient = ref.watch(
+      settingsProvider.select((s) => s.keepBackgroundGradient),
+    );
+    final disableBlur = ref.watch(
+      settingsProvider.select((s) => s.disableBlur),
+    );
+    final isBatterySaver = ref.watch(
+      settingsProvider.select((s) => s.isBatterySaverActive),
+    );
     final isCurrentArtist = ref.watch(
       playbackProvider.select((s) => s.currentSong?.artist == artist.name),
     );
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
-    final nav = ref.watch(appNavigationProvider);
-    final isSelected =
-        nav.activeItem == NavItem.collectionDetail &&
-        nav.collectionTitle == artist.name;
+    final isSelected = ref.watch(
+      appNavigationProvider.select(
+        (nav) =>
+            nav.activeItem == NavItem.collectionDetail &&
+            nav.collectionTitle == artist.name,
+      ),
+    );
 
-    final int customColumns = ref.watch(settingsProvider.select((s) => s.artistGridColumns));
+    final int customColumns = ref.watch(
+      settingsProvider.select((s) => s.artistGridColumns),
+    );
+    // Avoid spawning dozens of per-card BackdropFilters on dense grids so trackpad flings stay smooth.
+    final useBlur = (isDynamic || keepGradient) &&
+        !disableBlur &&
+        !isBatterySaver &&
+        customColumns >= 1 &&
+        customColumns <= 5;
     final double favIconSize = switch (customColumns) {
       4 => 22.0,
       5 => 20.0,

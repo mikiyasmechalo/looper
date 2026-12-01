@@ -474,11 +474,6 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
               .read(settingsProvider.notifier)
               .updateLastPosition(state.position.inMilliseconds);
         }
-
-        Future.delayed(
-          const Duration(milliseconds: 500),
-          MemoryService.trimWorkingSet,
-        );
       }
     });
 
@@ -1469,24 +1464,20 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
       await notification.show();
     }
 
-    await DbService.isar.writeTxn(() async {
+    // Refresh Song DB metadata read-only without a redundant writeTxn that would
+    // force every Isar library watcher to rebuild the UI on each song change.
+    if (song.id == Isar.autoIncrement) {
       final dbSong = await DbService.isar.songs
           .filter()
           .pathEqualTo(song.path)
           .findFirst();
-
       if (dbSong != null) {
         song.id = dbSong.id;
-
         song.isFavorite = dbSong.isFavorite;
-
         song.playCount = dbSong.playCount;
-
         song.lastPlayed = dbSong.lastPlayed;
-
-        await DbService.isar.songs.put(dbSong);
       }
-    });
+    }
 
     if (play) {
       _armPlayCount(song);
@@ -1551,10 +1542,6 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
       await seek(initialPosition);
     }
-
-    // Sweep previous track memory (decoded cover bitmaps, old metadata, transient buffers)
-
-    Future.delayed(const Duration(seconds: 2), MemoryService.trimWorkingSet);
   }
 
   void _maybePrefetchNextLyrics() {
@@ -4695,6 +4682,11 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
     if (!isAllSongsQueue) return;
 
+    const int bufferSize = 5;
+    if (_playlist.isNotEmpty && _playlist.length - 1 - _currentIndex >= bufferSize) {
+      return;
+    }
+
     final allSongs = await DbService.isar.songs.where().findAll();
 
     if (allSongs.isEmpty) return;
@@ -4718,8 +4710,6 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
     }
 
     // 2. Ensure we have at least 5 songs ahead of the current index (dynamic queue auto-fill)
-
-    const int bufferSize = 5;
 
     final existingPaths = _playlist.map((s) => s.path).toSet();
 

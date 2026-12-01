@@ -277,10 +277,38 @@ class ShortcutsNotifier extends StateNotifier<Map<String, String>> {
         nav.setItem(NavItem.settings);
         return true;
       case 'toggle_lyrics':
-        nav.toggleItem(NavItem.lyrics);
+        if (ref.read(miniPlayerModeProvider) != MiniPlayerMode.none) {
+          final prev = ref.read(miniPlayerPanelCommandProvider);
+          ref.read(miniPlayerPanelCommandProvider.notifier).state = (
+            action: MiniPlayerToggleAction.lyrics,
+            seq: (prev?.seq ?? 0) + 1,
+          );
+        } else if (ref.read(appNavigationProvider).isPlayerExpanded) {
+          final cur = ref.read(expandedPlayerPanelProvider);
+          ref.read(expandedPlayerPanelProvider.notifier).state =
+              cur == ExpandedPlayerPanelTab.lyrics
+                  ? null
+                  : ExpandedPlayerPanelTab.lyrics;
+        } else {
+          nav.toggleItem(NavItem.lyrics);
+        }
         return true;
       case 'toggle_queue':
-        nav.toggleItem(NavItem.queue);
+        if (ref.read(miniPlayerModeProvider) != MiniPlayerMode.none) {
+          final prev = ref.read(miniPlayerPanelCommandProvider);
+          ref.read(miniPlayerPanelCommandProvider.notifier).state = (
+            action: MiniPlayerToggleAction.queue,
+            seq: (prev?.seq ?? 0) + 1,
+          );
+        } else if (ref.read(appNavigationProvider).isPlayerExpanded) {
+          final cur = ref.read(expandedPlayerPanelProvider);
+          ref.read(expandedPlayerPanelProvider.notifier).state =
+              cur == ExpandedPlayerPanelTab.queue
+                  ? null
+                  : ExpandedPlayerPanelTab.queue;
+        } else {
+          nav.toggleItem(NavItem.queue);
+        }
         return true;
 
       // Display & Overlays

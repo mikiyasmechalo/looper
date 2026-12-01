@@ -88,6 +88,8 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
     }
   }
 
+  final Map<String, Color> _paletteCache = {};
+
   Future<void> updateFromImage(String? imagePath) async {
     if (imagePath == null) {
       return;
@@ -95,31 +97,37 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
 
     try {
       _isUpdating = true;
-      final file = File(imagePath);
-      if (!await file.exists()) {
-        _isUpdating = false;
-        return;
+      Color? vibrantColor = _paletteCache[imagePath];
+      if (vibrantColor == null) {
+        final file = File(imagePath);
+        if (!await file.exists()) {
+          _isUpdating = false;
+          return;
+        }
+
+        final colors = await FluidPaletteExtractor.extractColors(
+          ResizeImage(FileImage(file), width: 96, height: 96),
+          count: 1,
+        );
+
+        final raw = colors.isNotEmpty ? colors.first : null;
+        if (raw != null) {
+          // Brighten the extracted color to make it pop as an accent color on dark backgrounds
+          final HSLColor hsl = HSLColor.fromColor(raw);
+          double newLightness = hsl.lightness + 0.15;
+          if (newLightness < 0.60) {
+            newLightness = 0.60;
+          }
+          newLightness = newLightness.clamp(0.0, 0.95);
+          vibrantColor = hsl.withLightness(newLightness).toColor();
+          if (_paletteCache.length >= 24) {
+            _paletteCache.remove(_paletteCache.keys.first);
+          }
+          _paletteCache[imagePath] = vibrantColor;
+        }
       }
 
-      final colors = await FluidPaletteExtractor.extractColors(
-        ResizeImage(FileImage(file), width: 96, height: 96),
-        count: 1,
-      );
-
-      Color? vibrantColor = colors.isNotEmpty ? colors.first : null;
-
       if (vibrantColor != null) {
-        // Brighten the extracted color to make it pop as an accent color on dark backgrounds
-        final HSLColor hsl = HSLColor.fromColor(vibrantColor);
-        double newLightness = hsl.lightness + 0.15;
-        if (newLightness < 0.60) {
-          newLightness = 0.60;
-        }
-        newLightness = newLightness.clamp(0.0, 0.95);
-        final brighterColor = hsl.withLightness(newLightness).toColor();
-
-        vibrantColor = brighterColor;
-
         // Update the state
         final surfaceColor = _settings.darkTheme
             ? Colors.black
@@ -139,11 +147,13 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
           ),
         );
 
-        // PERSIST the color to database if enabled
-        if (_settings.saveDynamicColor || _settings.dynamicAccentColor) {
+        // PERSIST only when the accent color actually changed to avoid rebuilding settings watchers every track
+        final nextColorInt = vibrantColor.toARGB32();
+        if ((_settings.saveDynamicColor || _settings.dynamicAccentColor) &&
+            nextColorInt != _settings.accentColor) {
           await _ref
               .read(settingsProvider.notifier)
-              .updateAccentColor(vibrantColor.toARGB32());
+              .updateAccentColor(nextColorInt);
         }
       }
     } catch (e) {

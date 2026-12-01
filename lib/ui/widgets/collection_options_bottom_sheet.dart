@@ -227,6 +227,7 @@ Future<void> _changeArtistImage(
       targetArtist.artistImages = saved;
       targetArtist.artistImageUrl = saved.first;
       await DbService.isar.artists.put(targetArtist);
+      ArtistImage.clearExistenceCache();
       UiUtils.evictArtworkCache([oldUrl, ...saved]);
     });
 
