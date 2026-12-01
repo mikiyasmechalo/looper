@@ -1,6 +1,8 @@
 import 'package:isar/isar.dart';
 import 'package:looper_player/core/db_service.dart';
 import 'package:looper_player/core/tag_writer_service.dart';
+import 'package:looper_player/core/ui_utils.dart';
+import 'package:looper_player/features/library/data/artist_image_service.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 
 class ArtistRepository {
@@ -139,9 +141,42 @@ class ArtistRepository {
     return artist;
   }
 
+  /// Updates only the artist's database image without modifying any audio files.
+  static Future<Artist> updateArtistImage({
+    required Artist artist,
+    required String imagePath,
+  }) async {
+    final service = ArtistImageService();
+    final saved = await service.saveUserImages(artist.name, [imagePath]);
+    final effectivePath = saved.isNotEmpty ? saved.first : imagePath;
+
+    late Artist targetArtist;
+    await DbService.isar.writeTxn(() async {
+      final existing = artist.id != Isar.autoIncrement
+          ? await DbService.isar.artists.get(artist.id)
+          : await DbService.isar.artists
+              .filter()
+              .nameEqualTo(artist.name)
+              .findFirst();
+      targetArtist = existing ?? artist;
+      final oldUrl = targetArtist.artistImageUrl;
+      targetArtist.artistImageUrl = effectivePath;
+      final nextImages = <String>[
+        effectivePath,
+        ...targetArtist.artistImages.where((p) => p != effectivePath),
+      ];
+      targetArtist.artistImages = nextImages;
+      await DbService.isar.artists.put(targetArtist);
+      UiUtils.evictArtworkCache([oldUrl, effectivePath]);
+    });
+
+    return targetArtist;
+  }
+
   /// Renames an artist across all database records and writes updated metadata tags
-  /// to the matching audio files.
-  static Future<void> renameArtist({
+  /// to the matching audio files. When [newName] is unchanged, delegates to DB-only
+  /// image updates instead of rewriting audio files on disk.
+  static Future<Artist> renameArtist({
     required Artist artist,
     required String newName,
     required List<Song> songs,
@@ -149,11 +184,26 @@ class ArtistRepository {
     void Function(int current, int total)? onProgress,
   }) async {
     final cleanNewName = newName.trim();
-    if (cleanNewName.isEmpty) return;
+    if (cleanNewName.isEmpty) return artist;
 
     final oldName = artist.name;
+    if (cleanNewName == oldName) {
+      if (newImageUrl != null && newImageUrl.isNotEmpty) {
+        return updateArtistImage(artist: artist, imagePath: newImageUrl);
+      }
+      return artist;
+    }
 
-    // 1. Write tags to physical audio files
+    String? savedImagePath;
+    if (newImageUrl != null && newImageUrl.isNotEmpty) {
+      final saved = await ArtistImageService().saveUserImages(
+        cleanNewName,
+        [newImageUrl],
+      );
+      savedImagePath = saved.isNotEmpty ? saved.first : newImageUrl;
+    }
+
+    // 1. Write tags to physical audio files only because artist name actually changed
     for (int i = 0; i < songs.length; i++) {
       final song = songs[i];
       onProgress?.call(i + 1, songs.length);
@@ -173,21 +223,43 @@ class ArtistRepository {
       if (isAlbumArtist) song.albumArtist = cleanNewName;
     }
 
-    // 2. Update database records
+    // 2. Update database records cleanly without colliding on unique artist name index
+    late Artist targetArtist;
     await DbService.isar.writeTxn(() async {
       await DbService.isar.songs.putAll(songs);
 
-      artist.name = cleanNewName;
-      if (newImageUrl != null && newImageUrl.isNotEmpty) {
-        artist.artistImageUrl = newImageUrl;
-        if (!artist.artistImages.contains(newImageUrl)) {
-          artist.artistImages = [newImageUrl, ...artist.artistImages];
-        }
+      final existingByOld = artist.id != Isar.autoIncrement
+          ? await DbService.isar.artists.get(artist.id)
+          : await DbService.isar.artists.filter().nameEqualTo(oldName).findFirst();
+      final existingByNew = await DbService.isar.artists
+          .filter()
+          .nameEqualTo(cleanNewName)
+          .findFirst();
+
+      if (existingByOld != null &&
+          existingByNew != null &&
+          existingByOld.id != existingByNew.id) {
+        await DbService.isar.artists.delete(existingByOld.id);
+        targetArtist = existingByNew;
+      } else {
+        targetArtist = existingByOld ?? existingByNew ?? artist;
+        targetArtist.name = cleanNewName;
       }
-      await DbService.isar.artists.put(artist);
+
+      if (savedImagePath != null && savedImagePath.isNotEmpty) {
+        targetArtist.artistImageUrl = savedImagePath;
+        targetArtist.artistImages = [
+          savedImagePath,
+          ...targetArtist.artistImages.where((p) => p != savedImagePath),
+        ];
+      }
+      await DbService.isar.artists.put(targetArtist);
     });
+
+    UiUtils.evictArtworkCache([savedImagePath, artist.artistImageUrl]);
 
     // 3. Consolidate to ensure no duplicate casing variants remain
     await consolidateArtists();
+    return targetArtist;
   }
 }

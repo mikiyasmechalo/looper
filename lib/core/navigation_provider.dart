@@ -174,6 +174,9 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
     required String newTitle,
     String? newSubtitle,
     String? newArt,
+    bool clearArt = false,
+    String? newImageUrl,
+    List<String>? newImages,
     List<Song>? newSongs,
   }) {
     if (state.activeItem == NavItem.collectionDetail && state.collectionTitle == oldTitle) {
@@ -183,9 +186,9 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
         searchSourceTab: state.searchSourceTab,
         collectionTitle: newTitle,
         collectionSubtitle: newSubtitle ?? state.collectionSubtitle,
-        collectionArt: newArt ?? state.collectionArt,
-        collectionImageUrl: state.collectionImageUrl,
-        collectionImages: state.collectionImages,
+        collectionArt: clearArt ? null : (newArt ?? state.collectionArt),
+        collectionImageUrl: newImageUrl ?? state.collectionImageUrl,
+        collectionImages: newImages ?? state.collectionImages,
         collectionSongs: newSongs ?? state.collectionSongs,
         activePlaylist: state.activePlaylist,
         history: state.history,

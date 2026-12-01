@@ -1,6 +1,10 @@
+import 'dart:ffi';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:ffi/ffi.dart';
 import 'package:metadata_god/metadata_god.dart';
 import 'package:path/path.dart' as p;
+import 'package:win32/win32.dart' as win32;
 import 'package:path_provider/path_provider.dart';
 import '../../../core/db_service.dart';
 import '../domain/models/models.dart';
@@ -18,6 +22,42 @@ class ScanResult {
 }
 
 class LibraryScanner {
+  /// Returns the preferred addition timestamp for a newly discovered file.
+  /// On Windows, uses file creation time (ftCreationTime) when valid so
+  /// pre-existing files whose tags were edited externally are not treated
+  /// as newly added on a full rescan; falls back to lastModifiedSync().
+  static DateTime getFileAddedDate(File file) {
+    if (Platform.isWindows) {
+      final pathPtr = file.path.toNativeUtf16();
+      final data = calloc<win32.WIN32_FILE_ATTRIBUTE_DATA>();
+      try {
+        if (win32.GetFileAttributesEx(pathPtr, 0, data) != 0) {
+          final ft = data.ref.ftCreationTime;
+          final ticks = (ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+          const epochDiffTicks = 116444736000000000;
+          if (ticks > epochDiffTicks) {
+            final micros = (ticks - epochDiffTicks) ~/ 10;
+            final created = DateTime.fromMicrosecondsSinceEpoch(
+              micros,
+              isUtc: true,
+            ).toLocal();
+            if (created.year >= 1980 && created.year <= 2100) {
+              return created;
+            }
+          }
+        }
+      } catch (_) {
+      } finally {
+        calloc.free(pathPtr);
+        calloc.free(data);
+      }
+    }
+    try {
+      return file.lastModifiedSync();
+    } catch (_) {
+      return DateTime.now();
+    }
+  }
   final List<String> supportedExtensions = [
     '.mp3',
     '.flac',
@@ -151,27 +191,8 @@ class LibraryScanner {
       });
     }
 
-    // Check and update dateAdded of existing songs to match file modification time
-    final List<Song> songsToUpdate = [];
-    for (final file in filesToProcess) {
-      final dbSong = dbSongsMap[p.normalize(file.path).toLowerCase()];
-      if (dbSong != null) {
-        try {
-          final fileDate = file.lastModifiedSync();
-          // If the difference is more than 5 seconds, update it to the file date
-          if (dbSong.dateAdded.difference(fileDate).inSeconds.abs() > 5) {
-            dbSong.dateAdded = fileDate;
-            songsToUpdate.add(dbSong);
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (songsToUpdate.isNotEmpty) {
-      await DbService.isar.writeTxn(() async {
-        await DbService.isar.songs.putAll(songsToUpdate);
-      });
-    }
+    // Preserve existing Song.dateAdded for tracks already in the DB so external or
+    // in-app tag edits that bump file mtime do not push old tracks to Recently Added.
 
     // Find new files to process (on disk but not in DB)
     final List<File> newFilesToProcess = filesToProcess
@@ -215,6 +236,7 @@ class LibraryScanner {
                   .findFirst();
               if (existingSong != null) {
                 song.id = existingSong.id;
+                song.dateAdded = existingSong.dateAdded;
                 song.isFavorite = existingSong.isFavorite;
                 song.playCount = existingSong.playCount;
                 song.lastPlayed = existingSong.lastPlayed;
@@ -361,12 +383,7 @@ class LibraryScanner {
 
       final lyrics = await MetadataService.getEmbeddedLyrics(file.path);
 
-      DateTime fileDate;
-      try {
-        fileDate = file.lastModifiedSync();
-      } catch (_) {
-        fileDate = DateTime.now();
-      }
+      final fileDate = getFileAddedDate(file);
 
       final song = Song()
         ..path = p.normalize(file.path)
@@ -408,12 +425,9 @@ class LibraryScanner {
       final artDir = Directory(p.join(appDir.path, 'album_art'));
       if (!await artDir.exists()) await artDir.create(recursive: true);
 
-      final hash =
-          data.length.toString() +
-          data.take(10).join() +
-          data.reversed.take(10).join();
+      final digest = sha1.convert(data).toString().substring(0, 12);
       final fileName =
-          '${albumName.replaceAll(RegExp(r'[^\w\s]+'), '')}_${hash.hashCode}.jpg';
+          '${albumName.replaceAll(RegExp(r'[^\w\s]+'), '')}_$digest.jpg';
 
       final file = File(p.join(artDir.path, fileName));
       if (!await file.exists()) {

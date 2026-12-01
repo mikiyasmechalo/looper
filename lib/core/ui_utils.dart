@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/painting.dart';
 
 class UiUtils {
   static bool get isLinux => Platform.isLinux;
@@ -63,6 +64,23 @@ class UiUtils {
         final parent = File(filePath).parent.path;
         await Process.run('xdg-open', [parent]);
       }
+    } catch (_) {}
+  }
+
+  /// Evicts stale local artwork bitmaps from Flutter's image cache (including
+  /// ResizeImage wrappers) after in-place cover or artist-avatar replacements.
+  static void evictArtworkCache([Iterable<String?> paths = const []]) {
+    try {
+      final cache = PaintingBinding.instance.imageCache;
+      for (final path in paths) {
+        if (path != null && path.isNotEmpty) {
+          cache.evict(FileImage(File(path)));
+        }
+      }
+      // Also clear ResizeImage-keyed thumbnails since ResizeImage keys differ
+      // from raw FileImage keys and imageCache holds at most 25 entries.
+      cache.clear();
+      cache.clearLiveImages();
     } catch (_) {}
   }
 }

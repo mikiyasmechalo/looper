@@ -30,6 +30,11 @@ class TagWriterService {
       return false;
     }
 
+    DateTime? originalLastModified;
+    try {
+      originalLastModified = await originalFile.lastModified();
+    } catch (_) {}
+
     final ext = p.extension(filePath);
     final dir = p.dirname(filePath);
     final tempFileName = '.__looper_edit_${DateTime.now().millisecondsSinceEpoch}$ext';
@@ -170,6 +175,11 @@ class TagWriterService {
         // If rename fails (e.g. cross-volume), try copy & delete
         await tempFile.copy(filePath);
         await tempFile.delete();
+        if (originalLastModified != null) {
+          try {
+            await File(filePath).setLastModified(originalLastModified);
+          } catch (_) {}
+        }
         return true;
       }
 
@@ -177,6 +187,11 @@ class TagWriterService {
         await tempFile.rename(filePath);
         if (await backupFile.exists()) {
           await backupFile.delete();
+        }
+        if (originalLastModified != null) {
+          try {
+            await File(filePath).setLastModified(originalLastModified);
+          } catch (_) {}
         }
         LoggerHelper.write('TagWriterService: File successfully updated on disk: $filePath');
         return true;

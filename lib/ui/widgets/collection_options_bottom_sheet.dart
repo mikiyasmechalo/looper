@@ -162,7 +162,7 @@ Future<void> showArtistOptionsBottomSheet({
     imageActionLabel: 'Set Artist Image',
     onImageAction: () async {
       Navigator.pop(context);
-      await _changeArtistImage(context, artist);
+      await _changeArtistImage(context, ref, artist);
     },
     deleteActionLabel: 'Delete Artist',
     onDeleteAction: () async {
@@ -197,6 +197,7 @@ Future<void> showArtistOptionsBottomSheet({
 /// images cache and stored on the artist record.
 Future<void> _changeArtistImage(
   BuildContext context,
+  WidgetRef ref,
   Artist artist,
 ) async {
   try {
@@ -205,7 +206,6 @@ Future<void> _changeArtistImage(
       allowMultiple: true,
     );
     if (result == null || result.files.isEmpty) return;
-    if (!context.mounted) return;
 
     final service = ArtistImageService();
     final saved = await service.saveUserImages(
@@ -214,23 +214,39 @@ Future<void> _changeArtistImage(
     );
     if (saved.isEmpty) return;
 
+    late Artist targetArtist;
     await DbService.isar.writeTxn(() async {
-      artist.artistImages = saved;
-      artist.artistImageUrl = saved.first;
-      await DbService.isar.artists.put(artist);
+      final existing = artist.id != Isar.autoIncrement
+          ? await DbService.isar.artists.get(artist.id)
+          : await DbService.isar.artists
+              .filter()
+              .nameEqualTo(artist.name)
+              .findFirst();
+      targetArtist = existing ?? artist;
+      final oldUrl = targetArtist.artistImageUrl;
+      targetArtist.artistImages = saved;
+      targetArtist.artistImageUrl = saved.first;
+      await DbService.isar.artists.put(targetArtist);
+      UiUtils.evictArtworkCache([oldUrl, ...saved]);
     });
+
+    ref.read(appNavigationProvider.notifier).updateActiveCollection(
+          oldTitle: targetArtist.name,
+          newTitle: targetArtist.name,
+          newImageUrl: targetArtist.artistImageUrl,
+          newImages: targetArtist.artistImages,
+        );
 
     scaffoldMessengerKey.currentState?.clearSnackBars();
     scaffoldMessengerKey.currentState?.showSnackBar(
       SnackBar(
         content: Text(
-          'Assigned ${saved.length} image${saved.length == 1 ? '' : 's'} to ${artist.name}',
+          'Assigned ${saved.length} image${saved.length == 1 ? '' : 's'} to ${targetArtist.name}',
         ),
         behavior: SnackBarBehavior.floating,
       ),
     );
   } catch (e) {
-    if (!context.mounted) return;
     scaffoldMessengerKey.currentState?.clearSnackBars();
     scaffoldMessengerKey.currentState?.showSnackBar(
       SnackBar(

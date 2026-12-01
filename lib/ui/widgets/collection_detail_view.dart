@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:isar/isar.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
@@ -635,7 +636,7 @@ class CollectionDetailView extends ConsumerWidget {
             ),
             StandardActionButton(
               width: 44,
-              onTap: () {
+              onTap: () async {
                 HapticFeedback.lightImpact();
                 if (reactivePlaylist != null) {
                   showPlaylistOptionsBottomSheet(
@@ -660,23 +661,35 @@ class CollectionDetailView extends ConsumerWidget {
                     smartPlaylist: smart,
                   );
                 } else if (isAlbumCollection) {
-                  final album = Album()
-                    ..name = titleToRender
-                    ..artist = subtitleToRender
-                    ..artPath = artPathToRender ?? activeArtworkPath
-                    ..dateAdded = DateTime.now();
-                  showAlbumOptionsBottomSheet(
+                  final existingAlbum = await DbService.isar.albums
+                      .filter()
+                      .nameEqualTo(titleToRender)
+                      .findFirst();
+                  if (!context.mounted) return;
+                  final album = existingAlbum ??
+                      (Album()
+                        ..name = titleToRender
+                        ..artist = subtitleToRender
+                        ..artPath = artPathToRender ?? activeArtworkPath
+                        ..dateAdded = DateTime.now());
+                  await showAlbumOptionsBottomSheet(
                     context: context,
                     ref: ref,
                     album: album,
                   );
                 } else if (isArtistCollection) {
-                  final artist = Artist()
-                    ..name = titleToRender
-                    ..artPath = artPathToRender ?? activeArtworkPath
-                    ..artistImageUrl = imageUrl
-                    ..artistImages = images;
-                  showArtistOptionsBottomSheet(
+                  final existingArtist = await DbService.isar.artists
+                      .filter()
+                      .nameEqualTo(titleToRender)
+                      .findFirst();
+                  if (!context.mounted) return;
+                  final artist = existingArtist ??
+                      (Artist()
+                        ..name = titleToRender
+                        ..artPath = artPathToRender ?? activeArtworkPath
+                        ..artistImageUrl = imageUrl
+                        ..artistImages = images);
+                  await showArtistOptionsBottomSheet(
                     context: context,
                     ref: ref,
                     artist: artist,

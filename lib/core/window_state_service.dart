@@ -86,7 +86,44 @@ class WindowStateService extends WindowListener {
 
   Timer? _saveDebounce;
   bool _isAttached = false;
+  bool _isTransitioning = false;
   WidgetRef? _ref;
+
+  void setTransitioning(bool value) {
+    _isTransitioning = value;
+  }
+
+  /// Immediately queries and writes the current window bounds & maximized state
+  /// to disk before closing so debounced state is never lost on exit.
+  Future<void> flushBeforeQuit() async {
+    _saveDebounce?.cancel();
+    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) return;
+    if (_currentState.playerType == 'miniPlayer' ||
+        _currentState.playerType == 'cornerWidget') {
+      await saveSync(_currentState);
+      return;
+    }
+    try {
+      final isMax = await windowManager.isMaximized();
+      if (isMax) {
+        await saveSync(_currentState.copyWith(isMaximized: true));
+      } else {
+        final size = await windowManager.getSize();
+        final pos = await windowManager.getPosition();
+        await saveSync(
+          _currentState.copyWith(
+            isMaximized: false,
+            width: (size.width >= 500) ? size.width : null,
+            height: (size.height >= 400) ? size.height : null,
+            x: (pos.dx >= 0 && pos.dy >= 0) ? pos.dx : null,
+            y: (pos.dx >= 0 && pos.dy >= 0) ? pos.dy : null,
+          ),
+        );
+      }
+    } catch (_) {
+      await saveSync(_currentState);
+    }
+  }
 
   void setMinimized(bool minimized) {
     if (_ref != null && _ref!.read(isWindowMinimizedProvider) != minimized) {
@@ -223,7 +260,8 @@ class WindowStateService extends WindowListener {
   @override
   void onWindowMaximize() {
     setMinimized(false);
-    if (_currentState.playerType == 'miniPlayer' ||
+    if (_isTransitioning ||
+        _currentState.playerType == 'miniPlayer' ||
         _currentState.playerType == 'cornerWidget') {
       return;
     }
@@ -233,7 +271,8 @@ class WindowStateService extends WindowListener {
   @override
   void onWindowUnmaximize() {
     setMinimized(false);
-    if (_currentState.playerType == 'miniPlayer' ||
+    if (_isTransitioning ||
+        _currentState.playerType == 'miniPlayer' ||
         _currentState.playerType == 'cornerWidget') {
       return;
     }
@@ -242,7 +281,8 @@ class WindowStateService extends WindowListener {
 
   @override
   void onWindowResized() async {
-    if (_currentState.playerType == 'miniPlayer' ||
+    if (_isTransitioning ||
+        _currentState.playerType == 'miniPlayer' ||
         _currentState.playerType == 'cornerWidget') {
       return;
     }
@@ -265,7 +305,8 @@ class WindowStateService extends WindowListener {
 
   @override
   void onWindowMoved() async {
-    if (_currentState.playerType == 'miniPlayer' ||
+    if (_isTransitioning ||
+        _currentState.playerType == 'miniPlayer' ||
         _currentState.playerType == 'cornerWidget') {
       return;
     }

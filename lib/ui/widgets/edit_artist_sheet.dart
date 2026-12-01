@@ -6,6 +6,7 @@ import 'package:looper_player/features/settings/presentation/settings_notifier.d
 import 'package:file_picker/file_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:looper_player/core/app_fonts.dart';
+import 'package:looper_player/core/navigation_provider.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/data/artist_repository.dart';
 import 'package:looper_player/ui/widgets/app_loading_indicator.dart';
@@ -74,34 +75,59 @@ class _EditArtistSheetState extends ConsumerState<EditArtistSheet> {
     final newName = _artistNameCtrl.text.trim();
     if (newName.isEmpty) return;
 
+    final isNameChanged = newName != widget.artist.name;
+    if (!isNameChanged && _pickedImagePath == null) {
+      Navigator.pop(context);
+      return;
+    }
+
     setState(() {
       _isSaving = true;
       _progressCurrent = 0;
-      _progressTotal = widget.songs.length;
+      _progressTotal = isNameChanged ? widget.songs.length : 1;
     });
 
     try {
-      await ArtistRepository.renameArtist(
-        artist: widget.artist,
-        newName: newName,
-        songs: widget.songs,
-        newImageUrl: _pickedImagePath,
-        onProgress: (cur, tot) {
-          if (mounted) {
-            setState(() {
-              _progressCurrent = cur;
-              _progressTotal = tot;
-            });
-          }
-        },
-      );
+      final Artist updatedArtist;
+      final String successMessage;
+      if (!isNameChanged && _pickedImagePath != null) {
+        updatedArtist = await ArtistRepository.updateArtistImage(
+          artist: widget.artist,
+          imagePath: _pickedImagePath!,
+        );
+        successMessage = 'Updated artist image for "$newName"';
+      } else {
+        updatedArtist = await ArtistRepository.renameArtist(
+          artist: widget.artist,
+          newName: newName,
+          songs: widget.songs,
+          newImageUrl: _pickedImagePath,
+          onProgress: (cur, tot) {
+            if (mounted) {
+              setState(() {
+                _progressCurrent = cur;
+                _progressTotal = tot;
+              });
+            }
+          },
+        );
+        successMessage =
+            'Artist updated to "$newName" across ${widget.songs.length} tracks';
+      }
+
+      ref.read(appNavigationProvider.notifier).updateActiveCollection(
+            oldTitle: widget.artist.name,
+            newTitle: updatedArtist.name,
+            newImageUrl: updatedArtist.artistImageUrl,
+            newImages: updatedArtist.artistImages,
+          );
 
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Artist updated to "$newName" across ${widget.songs.length} tracks'),
+            content: Text(successMessage),
             behavior: SnackBarBehavior.floating,
             backgroundColor: const Color(0xFF2E7D32),
           ),
@@ -317,7 +343,9 @@ class _EditArtistSheetState extends ConsumerState<EditArtistSheet> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'Writing tags... ($_progressCurrent/$_progressTotal)',
+                              _artistNameCtrl.text.trim() == widget.artist.name
+                                  ? 'Updating artist image...'
+                                  : 'Writing tags... ($_progressCurrent/$_progressTotal)',
                               style: AppFonts.jostStyle(color: Colors.white70, fontSize: 13),
                             ),
                           ),

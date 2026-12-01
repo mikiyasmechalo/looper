@@ -33,7 +33,12 @@ bool FlutterWindow::OnCreate() {
       GetHandle(), flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    HWND hwnd = this->GetHandle();
+    if (hwnd && ::IsZoomed(hwnd)) {
+      ::ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+    } else if (hwnd && !::IsWindowVisible(hwnd)) {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is

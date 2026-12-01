@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:looper_player/core/logger_helper.dart';
 import 'package:looper_player/core/single_instance_service.dart';
+import 'package:looper_player/core/ui_utils.dart';
 
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 
@@ -3350,7 +3351,8 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
       // 3. Process artwork cache if a new art file was picked
 
-      String? effectiveArtPath = song.artPath;
+      final String? oldArtPath = song.artPath;
+      String? effectiveArtPath = oldArtPath;
 
       if (artPath != null) {
         if (artPath.isEmpty) {
@@ -3374,6 +3376,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
             effectiveArtPath = artPath;
           }
         }
+        UiUtils.evictArtworkCache([oldArtPath, effectiveArtPath]);
       }
 
       // 4. Update the database record
@@ -3513,7 +3516,8 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
       // Save/cache new album art if picked
 
-      String? effectiveArtPath = album.artPath;
+      final String? oldAlbumArtPath = album.artPath;
+      String? effectiveArtPath = oldAlbumArtPath;
 
       if (artPath != null) {
         if (artPath.isEmpty) {
@@ -3537,6 +3541,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
             effectiveArtPath = artPath;
           }
         }
+        UiUtils.evictArtworkCache([oldAlbumArtPath, effectiveArtPath]);
       }
 
       for (int i = 0; i < songs.length; i++) {
@@ -3603,29 +3608,51 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
         song.artPath = effectiveArtPath;
       }
 
-      // Update songs in DB
+      // Update songs & Album in DB cleanly without colliding on unique Album.name index
+
+      final finalAlbumName = newAlbumTitle?.trim().isNotEmpty == true
+          ? newAlbumTitle!.trim()
+          : album.name;
+
+      final finalArtistName = newAlbumArtist?.trim().isNotEmpty == true
+          ? newAlbumArtist!.trim()
+          : (newArtist?.trim().isNotEmpty == true
+                ? newArtist!.trim()
+                : album.artist);
 
       await DbService.isar.writeTxn(() async {
         await DbService.isar.songs.putAll(songs);
 
-        // Update or re-create Album in DB
+        final existingOld = album.id != Isar.autoIncrement
+            ? await DbService.isar.albums.get(album.id)
+            : await DbService.isar.albums
+                  .filter()
+                  .nameEqualTo(album.name)
+                  .findFirst();
 
-        await DbService.isar.albums.delete(album.id);
+        final existingTarget = finalAlbumName != album.name
+            ? await DbService.isar.albums
+                  .filter()
+                  .nameEqualTo(finalAlbumName)
+                  .findFirst()
+            : existingOld;
 
-        final updatedAlbum = Album()
-          ..name = newAlbumTitle?.trim().isNotEmpty == true
-              ? newAlbumTitle!.trim()
-              : album.name
-          ..artist = newAlbumArtist?.trim().isNotEmpty == true
-              ? newAlbumArtist!.trim()
-              : (newArtist?.trim().isNotEmpty == true
-                    ? newArtist!.trim()
-                    : album.artist)
+        if (existingOld != null &&
+            existingTarget != null &&
+            existingOld.id != existingTarget.id) {
+          await DbService.isar.albums.delete(existingOld.id);
+        }
+
+        final targetAlbum = existingTarget ?? existingOld ?? Album();
+        targetAlbum
+          ..name = finalAlbumName
+          ..artist = finalArtistName
           ..artPath = effectiveArtPath
-          ..year = year ?? album.year
-          ..dateAdded = album.dateAdded;
+          ..year = year ?? existingOld?.year ?? album.year
+          ..isFavorite = existingTarget?.isFavorite ?? existingOld?.isFavorite ?? album.isFavorite
+          ..dateAdded = existingOld?.dateAdded ?? album.dateAdded;
 
-        await DbService.isar.albums.put(updatedAlbum);
+        await DbService.isar.albums.put(targetAlbum);
       });
 
       // Update in-memory playlist
@@ -3662,16 +3689,6 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
       // Update navigation state if currently looking at this album detail
 
-      final finalAlbumName = newAlbumTitle?.trim().isNotEmpty == true
-          ? newAlbumTitle!.trim()
-          : album.name;
-
-      final finalArtistName = newAlbumArtist?.trim().isNotEmpty == true
-          ? newAlbumArtist!.trim()
-          : (newArtist?.trim().isNotEmpty == true
-                ? newArtist!.trim()
-                : album.artist);
-
       ref
           .read(appNavigationProvider.notifier)
           .updateActiveCollection(
@@ -3682,6 +3699,8 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
             newSubtitle: finalArtistName,
 
             newArt: effectiveArtPath,
+
+            clearArt: artPath == '',
 
             newSongs: songs,
           );

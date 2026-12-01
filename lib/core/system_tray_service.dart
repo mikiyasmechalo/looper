@@ -196,10 +196,17 @@ class SystemTrayService {
             updated['cornerY'] = pos.dy;
           }
           final dir = await getApplicationSupportDirectory();
-          final file = File('\${dir.path}/mini_player_settings.json');
+          final file = File('${dir.path}/mini_player_settings.json');
           await file.writeAsString(jsonEncode(updated));
         }
       } catch (_) {}
+    }
+
+    // Flush final maximized state and window bounds before shutdown
+    try {
+      await WindowStateService.instance.flushBeforeQuit();
+    } catch (e, s) {
+      LoggerHelper.write('Failed to flush window state on quit', e, s);
     }
     // Gracefully stop audio playback and release WASAPI endpoint
     try {

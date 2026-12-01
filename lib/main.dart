@@ -186,29 +186,37 @@ void main(List<String> args) async {
           );
           WindowOptions windowOptions = WindowOptions(
             size: initialSize,
-            center: windowState.x == null || windowState.y == null || windowState.x! < 0 || windowState.y! < 0,
+            center: !windowState.isMaximized &&
+                (windowState.x == null || windowState.y == null || windowState.x! < 0 || windowState.y! < 0),
             skipTaskbar: false,
             titleBarStyle: TitleBarStyle.hidden,
             title: 'Looper',
             backgroundColor: const Color(0xFF111111),
           );
-          await windowManager.waitUntilReadyToShow(windowOptions, () async {
-            await windowManager.setAlwaysOnTop(false);
-            await windowManager.setMinimumSize(const Size(800, 600));
-            if (Platform.isWindows) {
-              try {
-                await Window.setEffect(effect: WindowEffect.disabled);
-              } catch (_) {}
-            }
-            if (windowState.x != null && windowState.y != null && windowState.x! >= 0 && windowState.y! >= 0) {
-              await windowManager.setPosition(Offset(windowState.x!, windowState.y!));
-            }
-            if (windowState.isMaximized) {
-              await windowManager.maximize();
-            }
-            await windowManager.show();
-            await windowManager.focus();
-          });
+          WindowStateService.instance.setTransitioning(true);
+          try {
+            await windowManager.waitUntilReadyToShow(windowOptions, () async {
+              await windowManager.setAlwaysOnTop(false);
+              await windowManager.setMinimumSize(const Size(800, 600));
+              if (Platform.isWindows) {
+                try {
+                  await Window.setEffect(effect: WindowEffect.disabled);
+                } catch (_) {}
+              }
+              if (windowState.x != null && windowState.y != null && windowState.x! >= 0 && windowState.y! >= 0) {
+                await windowManager.setPosition(Offset(windowState.x!, windowState.y!));
+              }
+              await windowManager.show();
+              if (windowState.isMaximized) {
+                await windowManager.maximize();
+              }
+              await windowManager.focus();
+            });
+          } finally {
+            Future.delayed(const Duration(milliseconds: 250), () {
+              WindowStateService.instance.setTransitioning(false);
+            });
+          }
         }
         await SystemTrayService.instance.init();
       } catch (e, s) {

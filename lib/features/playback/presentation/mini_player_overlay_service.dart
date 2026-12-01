@@ -178,6 +178,7 @@ class MiniPlayerOverlayService {
   Future<void> exit() async {
     if (isTransitioning) return;
     isTransitioning = true;
+    WindowStateService.instance.setTransitioning(true);
 
     try {
       // 1. Save current position if in valid windowed mini mode
@@ -236,6 +237,7 @@ class MiniPlayerOverlayService {
       WindowStateService.instance.saveSync(
         WindowStateService.instance.currentState.copyWith(
           playerType: isExp ? 'full' : 'normal',
+          isMaximized: _wasMaximized,
         ),
       );
 
@@ -247,6 +249,7 @@ class MiniPlayerOverlayService {
       _previousBounds = null;
     } finally {
       await Future.delayed(const Duration(milliseconds: 200));
+      WindowStateService.instance.setTransitioning(false);
       isTransitioning = false;
     }
   }
@@ -314,6 +317,7 @@ class MiniPlayerOverlayService {
   Future<void> _enterMode(MiniPlayerMode mode, Size size) async {
     if (isTransitioning) return;
     isTransitioning = true;
+    WindowStateService.instance.setTransitioning(true);
 
     try {
       // Ensure settings are loaded from disk before reading saved coordinates
@@ -389,6 +393,7 @@ class MiniPlayerOverlayService {
       await windowManager.setAlwaysOnTop(settings.alwaysOnTop);
     } finally {
       await Future.delayed(const Duration(milliseconds: 250));
+      WindowStateService.instance.setTransitioning(false);
       isTransitioning = false;
     }
   }
