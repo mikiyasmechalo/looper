@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:window_manager/window_manager.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 
@@ -21,6 +22,24 @@ class WindowsTaskbarService {
   Timer? _positionThrottleTimer;
 
   WindowsTaskbarService(this._ref);
+
+  /// Hides or restores the application window from both the taskbar and Alt+Tab.
+  static Future<void> setHideFromTaskbarAndAltTab(bool hide) async {
+    if (kIsWeb) return;
+    if (Platform.isWindows) {
+      try {
+        await _channel.invokeMethod('setHideFromTaskbarAndAltTab', {
+          'hide': hide,
+        });
+        return;
+      } catch (e) {
+        debugPrint('[WindowsTaskbarService] Error setting taskbar visibility: $e');
+      }
+    }
+    try {
+      await windowManager.setSkipTaskbar(hide);
+    } catch (_) {}
+  }
 
   void init() {
     if (kIsWeb || !Platform.isWindows || _isInitialized) return;

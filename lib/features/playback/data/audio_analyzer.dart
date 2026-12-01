@@ -8,6 +8,7 @@ import 'package:ffmpeg_kit_flutter_new_full/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new_full/level.dart';
 import 'package:ffmpeg_kit_flutter_new_full/return_code.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:looper_player/features/library/domain/release_date_utils.dart';
 
 class AudioAnalysis {
   final String codec;
@@ -26,6 +27,7 @@ class AudioAnalysis {
   final String? composer;
   final String? label;
   final String? encoder;
+  final String? releaseDate;
 
   AudioAnalysis({
     required this.codec,
@@ -42,6 +44,7 @@ class AudioAnalysis {
     this.composer,
     this.label,
     this.encoder,
+    this.releaseDate,
   });
 
   String get bitDepth => bitsPerSample > 0 ? '$bitsPerSample-bit' : 'N/A';
@@ -115,6 +118,18 @@ class AudioAnalyzer {
         composer: tags['composer']?.toString() ?? tags['COMPOSER']?.toString(),
         label: tags['label']?.toString() ?? tags['LABEL']?.toString() ?? tags['organization']?.toString(),
         encoder: tags['encoder']?.toString(),
+        releaseDate: normalizeReleaseDate(
+          (tags['release_date'] ??
+                  tags['RELEASE_DATE'] ??
+                  tags['originaldate'] ??
+                  tags['ORIGINALDATE'] ??
+                  tags['date'] ??
+                  tags['DATE'] ??
+                  tags['TDRC'] ??
+                  tags['year'] ??
+                  tags['YEAR'])
+              ?.toString(),
+        ),
       );
       if (_cache.length >= _maxCacheEntries) {
         _cache.remove(_cache.keys.first);

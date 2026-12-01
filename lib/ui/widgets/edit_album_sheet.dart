@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/artwork_save_helper.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
+import 'package:looper_player/features/library/domain/release_date_utils.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:looper_player/ui/widgets/app_loading_indicator.dart';
@@ -45,6 +46,7 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
   late TextEditingController _albumArtistCtrl;
   late TextEditingController _artistCtrl;
   late TextEditingController _yearCtrl;
+  late TextEditingController _releaseDateCtrl;
   late TextEditingController _genreCtrl;
   late TextEditingController _trackTotalCtrl;
   late TextEditingController _discTotalCtrl;
@@ -82,7 +84,15 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
       }
     }
 
-    _yearCtrl = TextEditingController(text: commonYear != null ? commonYear.toString() : '');
+    final effectiveYear = widget.album.year ?? commonYear;
+    _yearCtrl = TextEditingController(
+      text: effectiveYear != null && effectiveYear > 0
+          ? effectiveYear.toString()
+          : '',
+    );
+    _releaseDateCtrl = TextEditingController(
+      text: widget.album.releaseDate ?? '',
+    );
     _genreCtrl = TextEditingController(text: commonGenre ?? '');
     _trackTotalCtrl = TextEditingController(
       text: commonTrackTotal != null ? commonTrackTotal.toString() : widget.songs.length.toString(),
@@ -96,6 +106,7 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
     _albumArtistCtrl.dispose();
     _artistCtrl.dispose();
     _yearCtrl.dispose();
+    _releaseDateCtrl.dispose();
     _genreCtrl.dispose();
     _trackTotalCtrl.dispose();
     _discTotalCtrl.dispose();
@@ -126,13 +137,20 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
       _progressTotal = widget.songs.length;
     });
 
+    final normalizedReleaseDate = normalizeReleaseDate(_releaseDateCtrl.text);
+    final parsedYear =
+        int.tryParse(_yearCtrl.text.trim()) ??
+        extractYearFromReleaseDate(normalizedReleaseDate) ??
+        0;
+
     final notifier = ref.read(playbackProvider.notifier);
     final success = await notifier.editAlbumMetadata(
       widget.album,
       newAlbumTitle: _albumTitleCtrl.text.trim(),
       newAlbumArtist: _albumArtistCtrl.text.trim(),
       newArtist: _artistCtrl.text.trim().isNotEmpty ? _artistCtrl.text.trim() : null,
-      year: int.tryParse(_yearCtrl.text.trim()) ?? 0,
+      year: parsedYear,
+      newReleaseDate: normalizedReleaseDate ?? '',
       genre: _genreCtrl.text.trim(),
       trackTotal: int.tryParse(_trackTotalCtrl.text.trim()),
       discTotal: int.tryParse(_discTotalCtrl.text.trim()),
@@ -435,13 +453,21 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: _buildField(
-                                  label: 'Genre',
-                                  controller: _genreCtrl,
-                                  icon: LucideIcons.tag,
-                                  hint: 'e.g. Pop / Rock',
+                                  label: 'Release Date',
+                                  controller: _releaseDateCtrl,
+                                  icon: LucideIcons.calendarDays,
+                                  hint: 'e.g. 2024-05-17',
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 14),
+
+                          _buildField(
+                            label: 'Genre',
+                            controller: _genreCtrl,
+                            icon: LucideIcons.tag,
+                            hint: 'e.g. Pop / Rock',
                           ),
                           const SizedBox(height: 14),
 

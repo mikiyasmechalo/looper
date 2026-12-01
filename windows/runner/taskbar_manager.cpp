@@ -132,6 +132,12 @@ void TaskbarManager::Shutdown() {
 void TaskbarManager::OnTaskbarButtonCreated() {
   buttons_added_ = false;
   EnsureTaskbarList();
+  if (hidden_from_taskbar_) {
+    if (taskbar_list_ && hwnd_) {
+      taskbar_list_->DeleteTab(hwnd_);
+    }
+    return;
+  }
   CreateThumbButtons();
 
   // Re-apply DWM attributes
@@ -257,6 +263,19 @@ void TaskbarManager::SetupMethodChannel(flutter::BinaryMessenger* messenger) {
             }
           }
           result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "setHideFromTaskbarAndAltTab") {
+          bool hide = false;
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it_hide = args->find(flutter::EncodableValue("hide"));
+            if (it_hide != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it_hide->second)) {
+                hide = *val;
+              }
+            }
+          }
+          this->SetHideFromTaskbarAndAltTab(hide);
+          result->Success(flutter::EncodableValue(true));
         } else {
           result->NotImplemented();
         }
@@ -331,6 +350,38 @@ void TaskbarManager::UpdateButtons(bool is_playing, bool can_skip_prev, bool can
   buttons[2].dwFlags = can_skip_next ? THBF_ENABLED : THBF_DISABLED;
 
   taskbar_list_->ThumbBarUpdateButtons(hwnd_, 3, buttons);
+}
+
+void TaskbarManager::SetHideFromTaskbarAndAltTab(bool hide) {
+  hidden_from_taskbar_ = hide;
+  if (!hwnd_) return;
+
+  LONG_PTR ex_style = GetWindowLongPtr(hwnd_, GWL_EXSTYLE);
+  if (hide) {
+    ex_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+  } else {
+    ex_style = (ex_style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW;
+  }
+  SetWindowLongPtr(hwnd_, GWL_EXSTYLE, ex_style);
+  SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                   SWP_FRAMECHANGED);
+
+  EnsureTaskbarList();
+  if (taskbar_list_) {
+    if (hide) {
+      taskbar_list_->DeleteTab(hwnd_);
+      buttons_added_ = false;
+    } else {
+      taskbar_list_->AddTab(hwnd_);
+      buttons_added_ = false;
+      CreateThumbButtons();
+      UpdateButtons(is_playing_, can_prev_, can_next_);
+    }
+  }
+
+  InvalidateLivePreviewCache();
+  DwmInvalidateIconicBitmaps(hwnd_);
 }
 
 bool TaskbarManager::HandleCommand(WPARAM wparam, LPARAM lparam) {

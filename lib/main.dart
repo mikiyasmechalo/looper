@@ -25,6 +25,7 @@ import 'core/logger_helper.dart';
 import 'core/single_instance_service.dart';
 import 'core/windows_file_association_service.dart';
 import 'core/window_state_service.dart';
+import 'core/windows_taskbar_service.dart';
 import 'core/navigation_provider.dart';
 
 final dbInitializerProvider = FutureProvider<void>((ref) async {
@@ -120,11 +121,12 @@ void main(List<String> args) async {
           final rawY = loadedMiniSettings.miniPlayerY;
           final hasSaved = isValidScreenCoord(rawX, rawY);
           final alwaysOnTop = loadedMiniSettings.alwaysOnTop;
+          final hideFromTaskbar = loadedMiniSettings.hideFromTaskbar;
 
           WindowOptions windowOptions = WindowOptions(
             size: const Size(300, 420),
             center: !hasSaved,
-            skipTaskbar: false,
+            skipTaskbar: hideFromTaskbar,
             titleBarStyle: TitleBarStyle.hidden,
             title: 'Looper',
             backgroundColor: Colors.transparent,
@@ -144,6 +146,9 @@ void main(List<String> args) async {
               await windowManager.setPosition(Offset(rawX!, rawY!));
             }
             await windowManager.setAlwaysOnTop(alwaysOnTop);
+            if (hideFromTaskbar) {
+              await WindowsTaskbarService.setHideFromTaskbarAndAltTab(true);
+            }
             await windowManager.show();
             await windowManager.focus();
           });
@@ -152,11 +157,12 @@ void main(List<String> args) async {
           final rawY = loadedMiniSettings.cornerY;
           final hasSaved = isValidScreenCoord(rawX, rawY);
           final alwaysOnTop = loadedMiniSettings.alwaysOnTop;
+          final hideFromTaskbar = loadedMiniSettings.hideFromTaskbar;
 
           WindowOptions windowOptions = WindowOptions(
             size: const Size(330, 110),
             center: !hasSaved,
-            skipTaskbar: false,
+            skipTaskbar: hideFromTaskbar,
             titleBarStyle: TitleBarStyle.hidden,
             title: 'Looper',
             backgroundColor: Colors.transparent,
@@ -176,6 +182,9 @@ void main(List<String> args) async {
               await windowManager.setPosition(Offset(rawX!, rawY!));
             }
             await windowManager.setAlwaysOnTop(alwaysOnTop);
+            if (hideFromTaskbar) {
+              await WindowsTaskbarService.setHideFromTaskbarAndAltTab(true);
+            }
             await windowManager.show();
             await windowManager.focus();
           });

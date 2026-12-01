@@ -3469,6 +3469,8 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
     int? year,
 
+    String? newReleaseDate,
+
     String? genre,
 
     int? trackTotal,
@@ -3548,6 +3550,8 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
           artist: newArtist,
 
           year: year,
+
+          releaseDate: newReleaseDate,
 
           genre: genre,
 
@@ -3630,12 +3634,22 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
           await DbService.isar.albums.delete(existingOld.id);
         }
 
+        final resolvedReleaseDate = newReleaseDate != null
+            ? (newReleaseDate.trim().isEmpty ? null : newReleaseDate.trim())
+            : (existingTarget?.releaseDate ??
+                  existingOld?.releaseDate ??
+                  album.releaseDate);
+        final resolvedYear = year != null
+            ? (year == 0 ? null : year)
+            : (existingTarget?.year ?? existingOld?.year ?? album.year);
+
         final targetAlbum = existingTarget ?? existingOld ?? Album();
         targetAlbum
           ..name = finalAlbumName
           ..artist = finalArtistName
           ..artPath = effectiveArtPath
-          ..year = year ?? existingOld?.year ?? album.year
+          ..year = resolvedYear
+          ..releaseDate = resolvedReleaseDate
           ..isFavorite = existingTarget?.isFavorite ?? existingOld?.isFavorite ?? album.isFavorite
           ..dateAdded = existingOld?.dateAdded ?? album.dateAdded;
 

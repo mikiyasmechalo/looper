@@ -25,6 +25,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:looper_player/features/playlists/domain/smart_playlist.dart';
 import 'package:looper_player/ui/widgets/app_input_dialog.dart';
+import 'package:looper_player/ui/widgets/collection_about_sheet.dart';
 import 'package:looper_player/ui/widgets/edit_album_sheet.dart';
 import 'package:looper_player/ui/widgets/edit_artist_sheet.dart';
 import 'package:looper_player/core/artwork_save_helper.dart';
@@ -93,6 +94,11 @@ Future<void> showAlbumOptionsBottomSheet({
     artPath: album.artPath,
     songs: songs,
     album: album,
+    aboutActionLabel: 'About Album',
+    onAboutAction: () async {
+      Navigator.pop(context);
+      showAlbumAboutSheet(context, album: album, songs: songs);
+    },
     editActionLabel: 'Edit Album',
     onEditAction: () async {
       Navigator.pop(context);
@@ -154,6 +160,26 @@ Future<void> showArtistOptionsBottomSheet({
     images: artist.artistImages,
     songs: songs,
     artist: artist,
+    aboutActionLabel: 'About Artist',
+    onAboutAction: () async {
+      final albumNames = songs
+          .map((s) => s.album)
+          .whereType<String>()
+          .where((a) => a.isNotEmpty)
+          .toSet();
+      final albums = ref
+          .read(libraryProvider)
+          .albums
+          .where((a) => albumNames.contains(a.name))
+          .toList();
+      Navigator.pop(context);
+      showArtistAboutSheet(
+        context,
+        artist: artist,
+        songs: songs,
+        albums: albums,
+      );
+    },
     editActionLabel: 'Edit Artist',
     onEditAction: () async {
       Navigator.pop(context);
@@ -278,6 +304,8 @@ void showCollectionOptionsBottomSheet({
   List<List<Song>>? shuffleGroups,
   String? imageActionLabel,
   Future<void> Function()? onImageAction,
+  String? aboutActionLabel,
+  Future<void> Function()? onAboutAction,
   String? editActionLabel,
   Future<void> Function()? onEditAction,
   String? deleteActionLabel,
@@ -302,6 +330,8 @@ void showCollectionOptionsBottomSheet({
       shuffleGroups: shuffleGroups,
       imageActionLabel: imageActionLabel,
       onImageAction: onImageAction,
+      aboutActionLabel: aboutActionLabel,
+      onAboutAction: onAboutAction,
       editActionLabel: editActionLabel,
       onEditAction: onEditAction,
       deleteActionLabel: deleteActionLabel,
@@ -323,6 +353,8 @@ class _CollectionOptionsSheetContent extends ConsumerWidget {
   final List<List<Song>>? shuffleGroups;
   final String? imageActionLabel;
   final Future<void> Function()? onImageAction;
+  final String? aboutActionLabel;
+  final Future<void> Function()? onAboutAction;
   final String? editActionLabel;
   final Future<void> Function()? onEditAction;
   final String? deleteActionLabel;
@@ -341,6 +373,8 @@ class _CollectionOptionsSheetContent extends ConsumerWidget {
     this.shuffleGroups,
     this.imageActionLabel,
     this.onImageAction,
+    this.aboutActionLabel,
+    this.onAboutAction,
     this.editActionLabel,
     this.onEditAction,
     this.deleteActionLabel,
@@ -710,6 +744,16 @@ class _CollectionOptionsSheetContent extends ConsumerWidget {
                             HapticFeedback.lightImpact();
                             Navigator.pop(context);
                             ImportExportService.exportSinglePlaylist(context, playlist!, songs);
+                          },
+                        ),
+                      if (aboutActionLabel != null && onAboutAction != null)
+                        MenuOptionTile(
+                          label: aboutActionLabel!,
+                          icon: LucideIcons.info,
+                          iconColor: accentColor,
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            onAboutAction!();
                           },
                         ),
                       if (imageActionLabel != null && onImageAction != null)

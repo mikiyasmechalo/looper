@@ -13,12 +13,14 @@ import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/app_icons.dart';
 import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/core/window_state_service.dart';
+import 'package:looper_player/core/windows_taskbar_service.dart';
 import 'package:looper_player/features/playback/presentation/audio_level_provider.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_notifier.dart';
-import 'package:looper_player/features/playback/presentation/widgets/lyrics/advanced_lyric_line/advanced_lyric_line.dart';
+import 'package:looper_player/features/playback/presentation/lyrics_view.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
+import 'package:looper_player/ui/widgets/mini_player_lyric_line.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
 import 'package:looper_player/ui/widgets/volume_scroll_listener.dart';
@@ -267,6 +269,7 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
     final padding = settings.padding;
     final alwaysOnTop = settings.alwaysOnTop;
     final visualizerEnabled = settings.visualizerEnabled;
+    final hideFromTaskbar = settings.hideFromTaskbar;
     final accent = Theme.of(context).colorScheme.primary;
 
     const padOptions = [0.0, 4.0, 8.0, 12.0, 18.0, 24.0, 36.0, 48.0];
@@ -342,37 +345,66 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
                 ],
               ),
               const SizedBox(height: 7),
-              // Row 2: Always on Top, Visualizer, Padding Pill
+              // Row 2: Always on Top, Visualizer, Hide from Alt+Tab, Padding Pill
               Row(
                 children: [
-                  _TogglePill(
-                    icon: LucideIcons.pin,
-                    label: 'On Top',
-                    isActive: alwaysOnTop,
-                    accent: accent,
-                    onTap: () {
-                      ref
-                          .read(miniPlayerSettingsProvider.notifier)
-                          .setAlwaysOnTop(!alwaysOnTop);
-                      windowManager.setAlwaysOnTop(!alwaysOnTop);
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: 'Visualizer',
-                    child: _TogglePill(
-                      icon: LucideIcons.activity,
-                      label: 'Visualizer',
-                      isActive: visualizerEnabled,
-                      accent: accent,
-                      onTap: () {
-                        ref
-                            .read(miniPlayerSettingsProvider.notifier)
-                            .setVisualizer(!visualizerEnabled);
-                      },
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _TogglePill(
+                            icon: LucideIcons.pin,
+                            label: 'On Top',
+                            isActive: alwaysOnTop,
+                            accent: accent,
+                            onTap: () {
+                              ref
+                                  .read(miniPlayerSettingsProvider.notifier)
+                                  .setAlwaysOnTop(!alwaysOnTop);
+                              windowManager.setAlwaysOnTop(!alwaysOnTop);
+                            },
+                          ),
+                          const SizedBox(width: 5),
+                          Tooltip(
+                            message: 'Visualizer',
+                            child: _TogglePill(
+                              icon: LucideIcons.activity,
+                              label: 'Visualizer',
+                              isActive: visualizerEnabled,
+                              accent: accent,
+                              onTap: () {
+                                ref
+                                    .read(miniPlayerSettingsProvider.notifier)
+                                    .setVisualizer(!visualizerEnabled);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Tooltip(
+                            message: 'Hide Mini Player from Alt+Tab & Taskbar',
+                            child: _TogglePill(
+                              icon: LucideIcons.eyeOff,
+                              label: 'Hide',
+                              isActive: hideFromTaskbar,
+                              accent: accent,
+                              onTap: () {
+                                final next = !hideFromTaskbar;
+                                ref
+                                    .read(miniPlayerSettingsProvider.notifier)
+                                    .setHideFromTaskbar(next);
+                                WindowsTaskbarService
+                                    .setHideFromTaskbarAndAltTab(next);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 6),
                   GestureDetector(
                     onTap: () {
                       final currIdx = padOptions.indexWhere(
@@ -1784,6 +1816,8 @@ class _LyricsDrawerState extends ConsumerState<_LyricsDrawer> {
     final settings = ref.watch(settingsProvider);
     final uniformFontSize = settings.uniformLyricsFontSize;
     final alignmentString = settings.lyricsAlignment;
+    final syncMode = LyricsSyncMode.fromSetting(settings.lyricsSyncStyle);
+    final position = Duration(milliseconds: posMs);
 
     final textAlign = alignmentString == 'left'
         ? TextAlign.left
@@ -1839,28 +1873,17 @@ class _LyricsDrawerState extends ConsumerState<_LyricsDrawer> {
                 : null,
           );
 
-          Widget lineContent;
-          if (isInstrumental) {
-            if (isCurrent) {
-              lineContent = PulsingInstrumentalIcon(
-                color: primaryColor,
-                style: currentStyle,
-                isPlaying: isPlaying,
-              );
-            } else {
-              lineContent = Text(
-                '♫',
-                style: currentStyle.copyWith(
-                  color: isPast
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.white.withValues(alpha: 0.28),
-                ),
-                textAlign: textAlign,
-              );
-            }
-          } else {
-            lineContent = Text(line.text, textAlign: textAlign);
-          }
+          final lineContent = MiniPlayerLyricLineContent(
+            line: line,
+            isCurrent: isCurrent,
+            isPast: isPast,
+            isPlaying: isPlaying,
+            position: position,
+            syncMode: syncMode,
+            style: currentStyle,
+            primaryColor: primaryColor,
+            textAlign: textAlign,
+          );
 
           return KeyedSubtree(
             key: lineKey,

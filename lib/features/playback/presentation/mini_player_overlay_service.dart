@@ -9,6 +9,7 @@ import 'package:flutter_acrylic/flutter_acrylic.dart';
 import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/core/navigation_provider.dart';
 import 'package:looper_player/core/window_state_service.dart';
+import 'package:looper_player/core/windows_taskbar_service.dart';
 
 // ─── Simple JSON persistence for mini player settings ──────────────────────
 
@@ -22,6 +23,7 @@ class MiniPlayerSettingsState {
   final bool expressiveSlider;
   final bool visualizerEnabled;
   final bool alwaysOnTop;
+  final bool hideFromTaskbar;
 
   const MiniPlayerSettingsState({
     this.padding = 12.0,
@@ -33,6 +35,7 @@ class MiniPlayerSettingsState {
     this.expressiveSlider = false,
     this.visualizerEnabled = false,
     this.alwaysOnTop = true,
+    this.hideFromTaskbar = false,
   });
 
   MiniPlayerSettingsState copyWith({
@@ -45,6 +48,7 @@ class MiniPlayerSettingsState {
     bool? expressiveSlider,
     bool? visualizerEnabled,
     bool? alwaysOnTop,
+    bool? hideFromTaskbar,
   }) {
     return MiniPlayerSettingsState(
       padding: padding ?? this.padding,
@@ -56,6 +60,7 @@ class MiniPlayerSettingsState {
       expressiveSlider: expressiveSlider ?? this.expressiveSlider,
       visualizerEnabled: visualizerEnabled ?? this.visualizerEnabled,
       alwaysOnTop: alwaysOnTop ?? this.alwaysOnTop,
+      hideFromTaskbar: hideFromTaskbar ?? this.hideFromTaskbar,
     );
   }
 
@@ -69,6 +74,7 @@ class MiniPlayerSettingsState {
     'expressiveSlider': expressiveSlider,
     'visualizerEnabled': visualizerEnabled,
     'alwaysOnTop': alwaysOnTop,
+    'hideFromTaskbar': hideFromTaskbar,
   };
 
   factory MiniPlayerSettingsState.fromJson(Map<String, dynamic> json) {
@@ -86,6 +92,7 @@ class MiniPlayerSettingsState {
       expressiveSlider: json['expressiveSlider'] as bool? ?? false,
       visualizerEnabled: json['visualizerEnabled'] as bool? ?? false,
       alwaysOnTop: json['alwaysOnTop'] as bool? ?? true,
+      hideFromTaskbar: json['hideFromTaskbar'] as bool? ?? false,
     );
   }
 }
@@ -136,6 +143,8 @@ class MiniPlayerSettingsNotifier
       _save(state.copyWith(expressiveSlider: val));
   Future<void> setVisualizer(bool val) => _save(state.copyWith(visualizerEnabled: val));
   Future<void> setAlwaysOnTop(bool val) => _save(state.copyWith(alwaysOnTop: val));
+  Future<void> setHideFromTaskbar(bool val) =>
+      _save(state.copyWith(hideFromTaskbar: val));
 }
 
 final miniPlayerSettingsProvider =
@@ -211,6 +220,7 @@ class MiniPlayerOverlayService {
       }
       await windowManager.setBackgroundColor(const Color(0xFF111111));
       await windowManager.setAlwaysOnTop(false);
+      await WindowsTaskbarService.setHideFromTaskbarAndAltTab(false);
       await windowManager.setMaximizable(true);
       await windowManager.setHasShadow(true);
       await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
@@ -391,6 +401,9 @@ class MiniPlayerOverlayService {
       }
 
       await windowManager.setAlwaysOnTop(settings.alwaysOnTop);
+      await WindowsTaskbarService.setHideFromTaskbarAndAltTab(
+        settings.hideFromTaskbar,
+      );
     } finally {
       await Future.delayed(const Duration(milliseconds: 250));
       WindowStateService.instance.setTransitioning(false);

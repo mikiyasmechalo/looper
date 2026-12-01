@@ -20,7 +20,10 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/app_icons.dart';
 import 'package:looper_player/core/ui_utils.dart';
+import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/core/system_tray_service.dart';
+import 'package:looper_player/core/windows_taskbar_service.dart';
+import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/features/library/presentation/library_cleanup_view.dart';
 import 'package:looper_player/core/update_service.dart';
 import 'package:looper_player/ui/screens/equalizer_screen.dart';
@@ -2125,6 +2128,25 @@ class SettingsView extends ConsumerWidget {
               ref
                   .read(settingsProvider.notifier)
                   .updateDefaultMiniPlayerType(value);
+            }
+          },
+          isLast: false,
+        ),
+        _PremiumSwitchRow(
+          icon: LucideIcons.eyeOff,
+          title: 'Hide Mini Player from Alt+Tab & Taskbar',
+          subtitle:
+              'Hide Looper from the taskbar and Alt+Tab switcher while in mini player mode',
+          value: ref.watch(
+            miniPlayerSettingsProvider.select((s) => s.hideFromTaskbar),
+          ),
+          onChanged: (value) {
+            HapticFeedback.lightImpact();
+            ref
+                .read(miniPlayerSettingsProvider.notifier)
+                .setHideFromTaskbar(value);
+            if (ref.read(miniPlayerModeProvider) != MiniPlayerMode.none) {
+              WindowsTaskbarService.setHideFromTaskbarAndAltTab(value);
             }
           },
           isLast: !Platform.isWindows,

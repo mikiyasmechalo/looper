@@ -56,6 +56,7 @@ class TaskbarManager {
   void SetupMethodChannel(flutter::BinaryMessenger* messenger);
   void CreateThumbButtons();
   void UpdateButtons(bool is_playing, bool can_skip_prev, bool can_skip_next);
+  void SetHideFromTaskbarAndAltTab(bool hide);
 
   void InvalidateLivePreviewCache();
   void UpdateLivePreviewCache();
@@ -78,6 +79,7 @@ class TaskbarManager {
 
   bool initialized_ = false;
   bool buttons_added_ = false;
+  bool hidden_from_taskbar_ = false;
   bool is_playing_ = false;
   bool can_prev_ = true;
   bool can_next_ = true;

@@ -19,6 +19,7 @@ class TagWriterService {
     int? discNumber,
     int? discTotal,
     int? year,
+    String? releaseDate,
     String? genre,
     String? lyrics,
     String? newArtPath, // null = preserve existing; '' = remove art; non-empty = replace art
@@ -97,7 +98,13 @@ class TagWriterService {
         args.addAll(['-metadata', 'disc=$discStr']);
       }
 
-      if (year != null && year > 0) {
+      final normalizedDate = releaseDate?.trim();
+      if (normalizedDate != null && normalizedDate.isNotEmpty) {
+        args.addAll(['-metadata', 'date=$normalizedDate']);
+        if (year != null && year > 0) {
+          args.addAll(['-metadata', 'year=$year']);
+        }
+      } else if (year != null && year > 0) {
         args.addAll([
           '-metadata', 'date=$year',
           '-metadata', 'year=$year',

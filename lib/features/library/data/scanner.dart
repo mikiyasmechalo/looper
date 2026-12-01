@@ -272,11 +272,24 @@ class LibraryScanner {
                     ..name = albumName
                     ..artist = artistName
                     ..artPath = artPath
+                    ..year = song.year
                     ..dateAdded = DateTime.now();
                   await DbService.isar.albums.put(album);
-                } else if (existingAlbum.artPath == null && artPath != null) {
-                  existingAlbum.artPath = artPath;
-                  await DbService.isar.albums.put(existingAlbum);
+                } else {
+                  bool albumChanged = false;
+                  if (existingAlbum.artPath == null && artPath != null) {
+                    existingAlbum.artPath = artPath;
+                    albumChanged = true;
+                  }
+                  if ((existingAlbum.year == null || existingAlbum.year == 0) &&
+                      song.year != null &&
+                      song.year! > 0) {
+                    existingAlbum.year = song.year;
+                    albumChanged = true;
+                  }
+                  if (albumChanged) {
+                    await DbService.isar.albums.put(existingAlbum);
+                  }
                 }
               }
 

@@ -14,12 +14,14 @@ import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/app_icons.dart';
 import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/core/window_state_service.dart';
+import 'package:looper_player/core/windows_taskbar_service.dart';
 import 'package:looper_player/features/playback/presentation/audio_level_provider.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_notifier.dart';
-import 'package:looper_player/features/playback/presentation/widgets/lyrics/advanced_lyric_line/advanced_lyric_line.dart';
+import 'package:looper_player/features/playback/presentation/lyrics_view.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
+import 'package:looper_player/ui/widgets/mini_player_lyric_line.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
 import 'package:looper_player/ui/widgets/premium_progress_bar.dart';
@@ -237,6 +239,7 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
     final padding = settings.padding;
     final expressiveSlider = settings.expressiveSlider;
     final alwaysOnTop = settings.alwaysOnTop;
+    final hideFromTaskbar = settings.hideFromTaskbar;
     final accent = Theme.of(context).colorScheme.primary;
 
     const padPresets = [0.0, 4.0, 8.0, 12.0, 18.0, 24.0, 36.0, 48.0];
@@ -323,6 +326,34 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
                                     .read(miniPlayerSettingsProvider.notifier)
                                     .setAlwaysOnTop(val);
                                 windowManager.setAlwaysOnTop(val);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Hide from Alt+Tab',
+                            style: AppFonts.jostStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                          Transform.scale(
+                            scale: 0.72,
+                            alignment: Alignment.centerRight,
+                            child: Switch(
+                              value: hideFromTaskbar,
+                              activeColor: accent,
+                              onChanged: (val) {
+                                ref
+                                    .read(miniPlayerSettingsProvider.notifier)
+                                    .setHideFromTaskbar(val);
+                                WindowsTaskbarService.setHideFromTaskbarAndAltTab(
+                                  val,
+                                );
                               },
                             ),
                           ),
@@ -1301,6 +1332,8 @@ class _LyricsOverlayState extends ConsumerState<_LyricsOverlay> {
     final settings = ref.watch(settingsProvider);
     final uniformFontSize = settings.uniformLyricsFontSize;
     final alignmentString = settings.lyricsAlignment;
+    final syncMode = LyricsSyncMode.fromSetting(settings.lyricsSyncStyle);
+    final position = Duration(milliseconds: posMs);
 
     final textAlign = alignmentString == 'left'
         ? TextAlign.left
@@ -1356,28 +1389,17 @@ class _LyricsOverlayState extends ConsumerState<_LyricsOverlay> {
                 : null,
           );
 
-          Widget lineContent;
-          if (isInstrumental) {
-            if (isCurrent) {
-              lineContent = PulsingInstrumentalIcon(
-                color: primaryColor,
-                style: currentStyle,
-                isPlaying: isPlaying,
-              );
-            } else {
-              lineContent = Text(
-                '♫',
-                style: currentStyle.copyWith(
-                  color: isPast
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.white.withValues(alpha: 0.28),
-                ),
-                textAlign: textAlign,
-              );
-            }
-          } else {
-            lineContent = Text(line.text, textAlign: textAlign);
-          }
+          final lineContent = MiniPlayerLyricLineContent(
+            line: line,
+            isCurrent: isCurrent,
+            isPast: isPast,
+            isPlaying: isPlaying,
+            position: position,
+            syncMode: syncMode,
+            style: currentStyle,
+            primaryColor: primaryColor,
+            textAlign: textAlign,
+          );
 
           return KeyedSubtree(
             key: lineKey,

@@ -10,11 +10,14 @@ import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/artist_image.dart';
 import 'package:looper_player/ui/widgets/playlist_artwork.dart';
 import 'package:looper_player/ui/widgets/app_bottom_sheet.dart';
+import 'package:looper_player/ui/widgets/collection_about_sheet.dart';
 import 'package:looper_player/ui/widgets/collection_options_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/playlist_options_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/standard_play_shuffle_bar.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:looper_player/features/library/data/artist_album_bio_service.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
+import 'package:looper_player/features/library/domain/release_date_utils.dart';
 import 'package:looper_player/features/library/presentation/songs_list.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/playlists/presentation/playlist_view.dart';
@@ -334,7 +337,13 @@ class CollectionDetailView extends ConsumerWidget {
   /// artist name and number of songs (e.g. "Artist Name · 12 Songs"). For artist
   /// collections it shows just the number of songs (e.g. "12 Songs"). Playlist
   /// and genre collections keep their plain type label.
-  String _subtitleWithCount(BuildContext context, WidgetRef ref, String? effectiveSubtitle, List<Song> collectionSongs) {
+  String _subtitleWithCount(
+    BuildContext context,
+    WidgetRef ref,
+    String? effectiveSubtitle,
+    List<Song> collectionSongs, {
+    String? releaseDateDisplay,
+  }) {
     final l10n = AppLocalizations.of(context)!;
     final nav = ref.read(appNavigationProvider);
     final isArtistCollection = nav.highlightItem == NavItem.artists ||
@@ -362,6 +371,10 @@ class CollectionDetailView extends ConsumerWidget {
       return '${collectionSongs.length} ${l10n.songs}$durationPart';
     }
 
+    final releasePart = releaseDateDisplay != null && releaseDateDisplay.isNotEmpty
+        ? ' · $releaseDateDisplay'
+        : '';
+
     final isTypeLabel = playlist != null ||
         effectiveSubtitle == 'Playlist' ||
         effectiveSubtitle == l10n.genre ||
@@ -369,13 +382,13 @@ class CollectionDetailView extends ConsumerWidget {
     if (isTypeLabel || effectiveSubtitle == null) {
       final label = effectiveSubtitle ?? '';
       return label.isNotEmpty
-          ? '$label · ${collectionSongs.length} ${l10n.songs}$durationPart'
-          : '${collectionSongs.length} ${l10n.songs}$durationPart';
+          ? '$label$releasePart · ${collectionSongs.length} ${l10n.songs}$durationPart'
+          : '${releaseDateDisplay != null && releaseDateDisplay.isNotEmpty ? '$releaseDateDisplay · ' : ''}${collectionSongs.length} ${l10n.songs}$durationPart';
     }
     if (effectiveSubtitle == l10n.artists) {
       return '${collectionSongs.length} ${l10n.songs}$durationPart';
     }
-    return '$effectiveSubtitle · ${collectionSongs.length} ${l10n.songs}$durationPart';
+    return '$effectiveSubtitle$releasePart · ${collectionSongs.length} ${l10n.songs}$durationPart';
   }
 
   Widget _buildArt(
@@ -521,6 +534,64 @@ class CollectionDetailView extends ConsumerWidget {
         subtitleToRender != l10n.genre &&
         subtitleToRender?.toLowerCase() != 'genre';
 
+    final reactiveAlbum = isAlbumCollection
+        ? ref.watch(
+            libraryProvider.select(
+              (l) => l.albums.where((a) => a.name == titleToRender).firstOrNull,
+            ),
+          )
+        : null;
+
+    if (isAlbumCollection &&
+        reactiveAlbum != null &&
+        reactiveAlbum.releaseDate == null &&
+        songsToRender.isNotEmpty) {
+      Future.microtask(
+        () => ref
+            .read(artistAlbumBioServiceProvider)
+            .probeAndPersistAlbumReleaseDate(titleToRender, songsToRender),
+      );
+    }
+
+    final firstSongYear = songsToRender
+        .map((s) => s.year)
+        .whereType<int>()
+        .where((y) => y > 0)
+        .firstOrNull;
+    final albumReleaseDisplay = isAlbumCollection
+        ? formatReleaseDateDisplay(
+            reactiveAlbum?.releaseDate,
+            reactiveAlbum?.year ?? firstSongYear,
+          )
+        : null;
+
+    Future<Album> resolveAlbum() async {
+      final existingAlbum = await DbService.isar.albums
+          .filter()
+          .nameEqualTo(titleToRender)
+          .findFirst();
+      return existingAlbum ??
+          (Album()
+            ..name = titleToRender
+            ..artist = subtitleToRender
+            ..artPath = artPathToRender ?? activeArtworkPath
+            ..year = firstSongYear
+            ..dateAdded = DateTime.now());
+    }
+
+    Future<Artist> resolveArtist() async {
+      final existingArtist = await DbService.isar.artists
+          .filter()
+          .nameEqualTo(titleToRender)
+          .findFirst();
+      return existingArtist ??
+          (Artist()
+            ..name = titleToRender
+            ..artPath = artPathToRender ?? activeArtworkPath
+            ..artistImageUrl = imageUrl
+            ..artistImages = images);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -534,10 +605,18 @@ class CollectionDetailView extends ConsumerWidget {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
-        if (subtitleToRender != null || isArtistCollection) ...[
+        if (subtitleToRender != null ||
+            isArtistCollection ||
+            albumReleaseDisplay != null) ...[
           const SizedBox(height: 4),
           Text(
-            _subtitleWithCount(context, ref, subtitleToRender, songsToRender),
+            _subtitleWithCount(
+              context,
+              ref,
+              subtitleToRender,
+              songsToRender,
+              releaseDateDisplay: albumReleaseDisplay,
+            ),
             style: AppFonts.jostStyle(
               fontSize: 16,
               color: Colors.white.withValues(alpha: 0.5),
@@ -634,6 +713,43 @@ class CollectionDetailView extends ConsumerWidget {
               tooltip: 'Sort',
               child: const Icon(LucideIcons.arrowUpDown, size: 16, color: Colors.white),
             ),
+            if (isAlbumCollection || isArtistCollection)
+              StandardActionButton(
+                width: 44,
+                onTap: () async {
+                  HapticFeedback.lightImpact();
+                  if (isAlbumCollection) {
+                    final album = await resolveAlbum();
+                    if (!context.mounted) return;
+                    showAlbumAboutSheet(
+                      context,
+                      album: album,
+                      songs: songsToRender,
+                    );
+                  } else {
+                    final artist = await resolveArtist();
+                    if (!context.mounted) return;
+                    final albumNames = songsToRender
+                        .map((s) => s.album)
+                        .whereType<String>()
+                        .where((a) => a.isNotEmpty)
+                        .toSet();
+                    final albums = ref
+                        .read(libraryProvider)
+                        .albums
+                        .where((a) => albumNames.contains(a.name))
+                        .toList();
+                    showArtistAboutSheet(
+                      context,
+                      artist: artist,
+                      songs: songsToRender,
+                      albums: albums,
+                    );
+                  }
+                },
+                tooltip: isArtistCollection ? 'About Artist' : 'About Album',
+                child: const Icon(LucideIcons.info, size: 17, color: Colors.white),
+              ),
             StandardActionButton(
               width: 44,
               onTap: () async {
@@ -661,34 +777,16 @@ class CollectionDetailView extends ConsumerWidget {
                     smartPlaylist: smart,
                   );
                 } else if (isAlbumCollection) {
-                  final existingAlbum = await DbService.isar.albums
-                      .filter()
-                      .nameEqualTo(titleToRender)
-                      .findFirst();
+                  final album = await resolveAlbum();
                   if (!context.mounted) return;
-                  final album = existingAlbum ??
-                      (Album()
-                        ..name = titleToRender
-                        ..artist = subtitleToRender
-                        ..artPath = artPathToRender ?? activeArtworkPath
-                        ..dateAdded = DateTime.now());
                   await showAlbumOptionsBottomSheet(
                     context: context,
                     ref: ref,
                     album: album,
                   );
                 } else if (isArtistCollection) {
-                  final existingArtist = await DbService.isar.artists
-                      .filter()
-                      .nameEqualTo(titleToRender)
-                      .findFirst();
+                  final artist = await resolveArtist();
                   if (!context.mounted) return;
-                  final artist = existingArtist ??
-                      (Artist()
-                        ..name = titleToRender
-                        ..artPath = artPathToRender ?? activeArtworkPath
-                        ..artistImageUrl = imageUrl
-                        ..artistImages = images);
                   await showArtistOptionsBottomSheet(
                     context: context,
                     ref: ref,

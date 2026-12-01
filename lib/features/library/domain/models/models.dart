@@ -68,6 +68,7 @@ class Album {
   String? artist;
   String? artPath;
   int? year;
+  String? releaseDate;
 
   @Index()
   late DateTime dateAdded;
