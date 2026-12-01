@@ -55,8 +55,6 @@ import 'package:looper_player/core/windows_taskbar_service.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/ui/widgets/sidebar_setup_dialog.dart';
 
-final showTopSearchProvider = StateProvider<bool>((ref) => false);
-
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -413,6 +411,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                                nav.activeItem != NavItem.analyze) &&
                                            (!settings.moveNavButtonsToSidebar ||
                                                nav.activeItem == NavItem.home ||
+                                               nav.activeItem == NavItem.search ||
                                                ref.watch(showTopSearchProvider) ||
                                                ref.watch(searchQueryProvider).isNotEmpty))
                                          Padding(
@@ -463,34 +462,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                                 ],
                                                 Expanded(
                                                   flex: 6,
-                                                  child: Align(
-                                                    alignment: Alignment
-                                                        .centerLeft,
-                                                    child: ConstrainedBox(
-                                                      constraints:
-                                                          const BoxConstraints(
-                                                        maxWidth: 720,
+                                                  child: Row(
+                                                    children: [
+                                                      Flexible(
+                                                        child: ConstrainedBox(
+                                                          constraints:
+                                                              const BoxConstraints(
+                                                            maxWidth: 720,
+                                                          ),
+                                                          child: GlobalSearchBar(
+                                                            autofocus: settings.moveNavButtonsToSidebar &&
+                                                                nav.activeItem != NavItem.home,
+                                                          ),
+                                                        ),
                                                       ),
-                                                      child: GlobalSearchBar(
-                                                        autofocus: settings.moveNavButtonsToSidebar &&
-                                                            nav.activeItem != NavItem.home,
-                                                      ),
-                                                    ),
+                                                      if (settings.moveNavButtonsToSidebar &&
+                                                          (nav.activeItem == NavItem.search ||
+                                                              (nav.activeItem != NavItem.home &&
+                                                                  (ref.watch(showTopSearchProvider) ||
+                                                                      ref.watch(searchQueryProvider).isNotEmpty)))) ...[
+                                                        const SizedBox(width: 8),
+                                                        HeaderButton(
+                                                          onTap: () {
+                                                            ref.read(showTopSearchProvider.notifier).state = false;
+                                                            ref.read(searchQueryProvider.notifier).state = '';
+                                                            FocusManager.instance.primaryFocus?.unfocus();
+                                                            if (ref.read(appNavigationProvider).activeItem == NavItem.search) {
+                                                              ref.read(appNavigationProvider.notifier).goBack();
+                                                            }
+                                                          },
+                                                          icon: LucideIcons.x,
+                                                          label: 'Close',
+                                                          isDynamic: isDynamic,
+                                                        ),
+                                                      ],
+                                                    ],
                                                   ),
                                                 ),
-                                                if (settings.moveNavButtonsToSidebar &&
-                                                    nav.activeItem != NavItem.home) ...[
-                                                  const SizedBox(width: 8),
-                                                  HeaderButton(
-                                                    onTap: () {
-                                                      ref.read(showTopSearchProvider.notifier).state = false;
-                                                      ref.read(searchQueryProvider.notifier).state = '';
-                                                    },
-                                                    icon: LucideIcons.x,
-                                                    label: 'Close',
-                                                    isDynamic: isDynamic,
-                                                  ),
-                                                ],
                                                 const Spacer(),
                                                 if (nav.activeItem == NavItem.home) ...[
                                                   if (!settings.showSidebarAnalyze) ...[

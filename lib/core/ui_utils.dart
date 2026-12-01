@@ -50,6 +50,21 @@ class UiUtils {
       return 'High Quality • Audio';
     }
   }
+
+  /// Opens the system file manager and selects/highlights [filePath] when supported.
+  static Future<void> revealFileInExplorer(String filePath) async {
+    if (filePath.isEmpty) return;
+    try {
+      if (Platform.isWindows) {
+        await Process.run('explorer.exe', ['/select,', filePath]);
+      } else if (Platform.isMacOS) {
+        await Process.run('open', ['-R', filePath]);
+      } else if (Platform.isLinux) {
+        final parent = File(filePath).parent.path;
+        await Process.run('xdg-open', [parent]);
+      }
+    } catch (_) {}
+  }
 }
 
 extension UiScalingExtension on num {

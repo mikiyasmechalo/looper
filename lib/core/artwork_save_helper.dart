@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'providers.dart';
+import 'ui_utils.dart';
 
 class ArtworkSaveHelper {
   static Future<void> saveArtworkToFile({
@@ -184,16 +185,13 @@ class ArtworkSaveHelper {
           behavior: SnackBarBehavior.floating,
           backgroundColor: const Color(0xFF2E7D32),
           duration: const Duration(seconds: 3),
+          persist: false,
           action: SnackBarAction(
             label: 'Open Folder',
             textColor: Colors.white,
             onPressed: () {
               scaffoldMessengerKey.currentState?.hideCurrentSnackBar();
-              if (Platform.isWindows) {
-                Process.run('explorer.exe', ['/select,', savePath]);
-              } else if (Platform.isLinux) {
-                Process.run('xdg-open', [picturesDir?.path ?? p.dirname(savePath)]);
-              }
+              UiUtils.revealFileInExplorer(savePath);
             },
           ),
         ),

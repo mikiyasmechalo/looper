@@ -1631,6 +1631,9 @@ class _ArtistsGridState extends ConsumerState<ArtistsGrid> {
   }
 }
 
+/// Sanitizes persisted grid column counts against corrupt DB sentinel ints.
+int normalizeGridColumns(int value) => (value >= 4 && value <= 10) ? value : 0;
+
 void _showCardStyleMenu(BuildContext context, WidgetRef ref, {required bool isAlbum}) {
   final l10n = AppLocalizations.of(context)!;
   final currentStyleIndex = ref.read(settingsProvider.select(
@@ -1691,9 +1694,10 @@ void _showCardStyleMenu(BuildContext context, WidgetRef ref, {required bool isAl
                   backgroundColor: sectionBg,
                   child: Consumer(
                     builder: (context, ref, _) {
-                      final currentColumns = ref.watch(settingsProvider.select(
+                      final rawColumns = ref.watch(settingsProvider.select(
                         (s) => isAlbum ? s.albumGridColumns : s.artistGridColumns,
                       ));
+                      final currentColumns = normalizeGridColumns(rawColumns);
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

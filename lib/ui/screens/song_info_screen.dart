@@ -10,6 +10,7 @@ import 'package:looper_player/features/playback/data/audio_analyzer.dart';
 import 'package:looper_player/features/playback/data/lyrics_fetcher.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:looper_player/core/app_fonts.dart';
+import 'package:looper_player/core/ui_utils.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:intl/intl.dart';
@@ -201,7 +202,14 @@ class _SongInfoScreenState extends ConsumerState<SongInfoScreen> {
                                     _InfoItem('File Format', format),
                                     _InfoItem('File Size', _fileSize ?? 'Loading...'),
                                     _InfoItem('Date Added', DateFormat('MMM dd, yyyy, hh:mm a').format(widget.song.dateAdded)),
-                                    _InfoItem('Absolute Path', widget.song.path, isLong: true),
+                                    _InfoItem(
+                                      'Absolute Path',
+                                      widget.song.path,
+                                      isLong: true,
+                                      onTap: () => UiUtils.revealFileInExplorer(
+                                        widget.song.path,
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ],
@@ -525,15 +533,53 @@ class _SongInfoScreenState extends ConsumerState<SongInfoScreen> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            item.value,
-                            style: AppFonts.jostStyle(
-                              color: Colors.white,
-                              fontSize: 14,
+                          if (item.onTap != null)
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: item.onTap,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        item.value,
+                                        style: AppFonts.jostStyle(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                        maxLines: item.isLong ? 5 : 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Icon(
+                                        Icons.north_east,
+                                        size: 14,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else
+                            Text(
+                              item.value,
+                              style: AppFonts.jostStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                              ),
+                              maxLines: item.isLong ? 5 : 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: item.isLong ? 5 : 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
                         ],
                       ),
                     )),
@@ -553,6 +599,7 @@ class _InfoItem {
   final String label;
   final String value;
   final bool isLong;
+  final VoidCallback? onTap;
 
-  _InfoItem(this.label, this.value, {this.isLong = false});
+  _InfoItem(this.label, this.value, {this.isLong = false, this.onTap});
 }

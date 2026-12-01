@@ -978,10 +978,12 @@ class _ArtistResultCard extends ConsumerWidget {
             final songs = await DbService.isar.songs
                 .filter()
                 .artistEqualTo(artist.name)
+                .or()
+                .albumArtistEqualTo(artist.name)
                 .findAll();
             ref.read(appNavigationProvider.notifier).showCollection(
                   title: artist.name,
-                  subtitle: l10n.artist,
+                  subtitle: l10n.artists,
                   songs: songs,
                   art: artist.artPath,
                   imageUrl: artist.artistImageUrl,
@@ -1365,10 +1367,12 @@ class _TopArtistResultCard extends ConsumerWidget {
           final songs = await DbService.isar.songs
               .filter()
               .artistEqualTo(artist.name)
+              .or()
+              .albumArtistEqualTo(artist.name)
               .findAll();
           ref.read(appNavigationProvider.notifier).showCollection(
                 title: artist.name,
-                subtitle: l10n.artist,
+                subtitle: l10n.artists,
                 songs: songs,
                 art: artist.artPath,
                 imageUrl: artist.artistImageUrl,

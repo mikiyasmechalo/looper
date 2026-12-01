@@ -267,6 +267,26 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         settings.scrobbleThresholdPercent = 50;
         needsSave = true;
       }
+      if (settings.albumGridColumns != 0 && (settings.albumGridColumns < 4 || settings.albumGridColumns > 10)) {
+        settings.albumGridColumns = 0;
+        needsSave = true;
+      }
+      if (settings.artistGridColumns != 0 && (settings.artistGridColumns < 4 || settings.artistGridColumns > 10)) {
+        settings.artistGridColumns = 0;
+        needsSave = true;
+      }
+      if (settings.albumCardStyleIndex < 0 || settings.albumCardStyleIndex >= CardStyle.values.length) {
+        settings.albumCardStyleIndex = 0;
+        needsSave = true;
+      }
+      if (settings.artistCardStyleIndex < 0 || settings.artistCardStyleIndex >= CardStyle.values.length) {
+        settings.artistCardStyleIndex = 1;
+        needsSave = true;
+      }
+      if (settings.songViewStyleIndex < 0 || settings.songViewStyleIndex >= SongViewStyle.values.length) {
+        settings.songViewStyleIndex = 0;
+        needsSave = true;
+      }
       if (!settings.settingsV2) {
         settings.showQualityBadge = true;
         settings.enablePlayerGradient = true;

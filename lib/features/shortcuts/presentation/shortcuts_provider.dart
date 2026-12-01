@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:looper_player/core/navigation_provider.dart';
 import 'package:looper_player/core/providers.dart';
@@ -248,8 +249,11 @@ class ShortcutsNotifier extends StateNotifier<Map<String, String>> {
 
       // Navigation & Pages
       case 'open_search':
-        ref.read(searchFocusNodeProvider).requestFocus();
+        ref.read(showTopSearchProvider.notifier).state = true;
         nav.setItem(NavItem.search);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          ref.read(searchFocusNodeProvider).requestFocus();
+        });
         return true;
       case 'go_home':
         nav.setItem(NavItem.home);

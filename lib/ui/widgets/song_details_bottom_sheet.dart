@@ -109,7 +109,13 @@ class SongDetailsBottomSheet extends ConsumerWidget {
               'Last Played',
               DateFormat('MMM dd, yyyy HH:mm').format(song.lastPlayed!),
             ),
-          _detailItem(context, 'File Path', song.path),
+          _detailItem(
+            context,
+            'File Path',
+            song.path,
+            accentColor: accent,
+            onTap: () => UiUtils.revealFileInExplorer(song.path),
+          ),
           const SizedBox(height: 24),
           SizedBox(
             width: double.infinity,

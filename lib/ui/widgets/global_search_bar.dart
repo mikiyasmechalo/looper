@@ -183,6 +183,8 @@ class _GlobalSearchBarState extends ConsumerState<GlobalSearchBar> {
                               nav.activeItem != NavItem.search &&
                               sourceTab != NavItem.settings &&
                               sourceTab != NavItem.folders) {
+                            ref.read(showTopSearchProvider.notifier).state =
+                                true;
                             ref
                                 .read(appNavigationProvider.notifier)
                                 .setItem(NavItem.search);
