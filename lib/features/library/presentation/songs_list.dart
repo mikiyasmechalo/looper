@@ -1,9 +1,8 @@
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart';
 import 'package:looper_player/core/app_fonts.dart';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:looper_player/ui/widgets/hoverable_song_subtitle.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -13,10 +12,6 @@ import 'package:looper_player/features/playback/data/queue_repository.dart';
 import 'package:looper_player/features/library/presentation/library_notifier.dart';
 import 'package:looper_player/ui/widgets/app_refresh_indicator.dart';
 import 'package:looper_player/ui/widgets/app_bottom_sheet.dart';
-
-import 'package:looper_player/core/navigation_provider.dart';
-import 'package:looper_player/core/db_service.dart';
-import 'package:isar/isar.dart';
 
 import 'package:looper_player/l10n/app_localizations.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
@@ -321,7 +316,7 @@ class SongTile extends ConsumerWidget {
   });
 
   Widget _buildSubtitle(BuildContext context, WidgetRef ref) {
-    return _HoverableSongSubtitle(
+    return HoverableSongSubtitle(
       song: song,
       showAlbum: showAlbum,
       l10n: l10n,
@@ -899,8 +894,8 @@ class _SortOptionState extends State<_SortOption> {
     return Column(
       children: [
         MouseRegion(
-          onEnter: (_) => setState(() => _isHovered = true),
-          onExit: (_) => setState(() => _isHovered = false),
+          onEnter: (_) { if (mounted) setState(() => _isHovered = true); },
+          onExit: (_) { if (mounted) setState(() => _isHovered = false); },
           cursor: SystemMouseCursors.click,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
@@ -1020,8 +1015,8 @@ class _SongTileBouncyTapState extends State<_SongTileBouncyTap>
   Widget build(BuildContext context) {
     const isDesktop = true;
     return MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
+      onEnter: (_) { if (mounted) setState(() => _isHovered = true); },
+      onExit: (_) { if (mounted) setState(() => _isHovered = false); },
       cursor: SystemMouseCursors.click,
       child: AnimatedContainer(
         duration: Duration(milliseconds: _isHovered ? 80 : 220),
@@ -1048,146 +1043,6 @@ class _SongTileBouncyTapState extends State<_SongTileBouncyTap>
           child: ScaleTransition(scale: _scaleAnimation, child: widget.child),
         ),
       ),
-    );
-  }
-}
-
-Future<void> _navigateToArtist(
-  BuildContext context,
-  WidgetRef ref,
-  Song
-  song, // Replace 'Song' with your actual song model class name if different
-  AppLocalizations
-  l10n, // Replace 'AppLocalizations' with your localizations class if different
-) async {
-  if (song.artist == null) return;
-
-  final artistSongs = await DbService.isar.songs
-      .filter()
-      .artistEqualTo(song.artist!)
-      .or()
-      .albumArtistEqualTo(song.artist!)
-      .findAll();
-
-  final artist = await DbService.isar.artists
-      .filter()
-      .nameEqualTo(song.artist!)
-      .findFirst();
-
-  ref
-      .read(appNavigationProvider.notifier)
-      .showCollection(
-        title: song.artist!,
-        subtitle: l10n.artists,
-        art: artist?.artPath ?? song.artPath,
-        imageUrl: artist?.artistImageUrl,
-        images: artist?.artistImages ?? const [],
-        songs: artistSongs,
-        highlightItem: NavItem.artists,
-      );
-}
-
-Future<void> _navigateToAlbum(
-  BuildContext context,
-  WidgetRef ref,
-  Song song,
-) async {
-  final albumName = song.album;
-  if (albumName == null || albumName.isEmpty) return;
-
-  final albumSongs = await DbService.isar.songs
-      .filter()
-      .albumEqualTo(albumName)
-      .findAll();
-
-  final album = await DbService.isar.albums
-      .filter()
-      .nameEqualTo(albumName)
-      .findFirst();
-
-  ref
-      .read(appNavigationProvider.notifier)
-      .showCollection(
-        title: albumName,
-        subtitle: song.artist,
-        art: album?.artPath ?? song.artPath,
-        songs: albumSongs,
-        highlightItem: NavItem.albums,
-      );
-}
-
-class _HoverableSongSubtitle extends ConsumerStatefulWidget {
-  final Song song;
-  final bool showAlbum;
-  final AppLocalizations l10n;
-
-  const _HoverableSongSubtitle({
-    required this.song,
-    required this.showAlbum,
-    required this.l10n,
-  });
-
-  @override
-  ConsumerState<_HoverableSongSubtitle> createState() =>
-      _HoverableSongSubtitleState();
-}
-
-class _HoverableSongSubtitleState extends ConsumerState<_HoverableSongSubtitle> {
-  bool _hoverArtist = false;
-  bool _hoverAlbum = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final artist = widget.song.artist ?? widget.l10n.unknownArtist;
-    final album = widget.song.album;
-    final hasAlbum = widget.showAlbum && album != null && album.isNotEmpty;
-    final accentColor = Color(ref.watch(settingsProvider).accentColor);
-
-    final defaultStyle = AppFonts.jostStyle(
-      color: Colors.white.withValues(alpha: 0.5),
-      fontSize: 13,
-    );
-
-    return Text.rich(
-      TextSpan(
-        style: defaultStyle,
-        children: [
-          TextSpan(
-            text: artist,
-            style: defaultStyle.copyWith(
-              color: _hoverArtist ? accentColor : Colors.white.withValues(alpha: 0.5),
-              decoration: _hoverArtist ? TextDecoration.underline : TextDecoration.none,
-              decorationColor: accentColor,
-            ),
-            mouseCursor: SystemMouseCursors.click,
-            onEnter: (_) => setState(() => _hoverArtist = true),
-            onExit: (_) => setState(() => _hoverArtist = false),
-            recognizer: TapGestureRecognizer()
-              ..onTap = () => _navigateToArtist(context, ref, widget.song, widget.l10n),
-          ),
-          if (hasAlbum) ...[
-            TextSpan(
-              text: ' · ',
-              style: defaultStyle,
-            ),
-            TextSpan(
-              text: album,
-              style: defaultStyle.copyWith(
-                color: _hoverAlbum ? accentColor : Colors.white.withValues(alpha: 0.5),
-                decoration: _hoverAlbum ? TextDecoration.underline : TextDecoration.none,
-                decorationColor: accentColor,
-              ),
-              mouseCursor: SystemMouseCursors.click,
-              onEnter: (_) => setState(() => _hoverAlbum = true),
-              onExit: (_) => setState(() => _hoverAlbum = false),
-              recognizer: TapGestureRecognizer()
-                ..onTap = () => _navigateToAlbum(context, ref, widget.song),
-            ),
-          ],
-        ],
-      ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
     );
   }
 }
@@ -1464,7 +1319,7 @@ class _SongCompactTile extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
-                    _HoverableSongSubtitle(
+                    HoverableSongSubtitle(
                       song: song,
                       showAlbum: true,
                       l10n: l10n,
@@ -1688,8 +1543,8 @@ class _SongGridCardState extends ConsumerState<_SongGridCard> {
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
+      onEnter: (_) { if (mounted) setState(() => _isHovered = true); },
+      onExit: (_) { if (mounted) setState(() => _isHovered = false); },
       child: GestureDetector(
         onTap: () {
           final index = widget.songs.indexWhere((s) => s.path == song.path);

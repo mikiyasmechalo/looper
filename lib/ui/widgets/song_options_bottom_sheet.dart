@@ -1,16 +1,14 @@
 import 'dart:ui';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:isar/isar.dart';
 import 'package:looper_player/ui/widgets/app_loading_indicator.dart';
 import 'package:looper_player/core/app_fonts.dart';
-import 'package:looper_player/core/navigation_provider.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/library/presentation/library_notifier.dart';
 import 'package:looper_player/features/playlists/presentation/playlist_view.dart';
+import 'package:looper_player/ui/widgets/hoverable_song_subtitle.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/song_details_bottom_sheet.dart';
 import 'package:looper_player/ui/screens/song_info_screen.dart';
@@ -334,10 +332,11 @@ class _SongOptionsSheetContent extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 4),
-                      _ClickableSongSubtitle(
+                      HoverableSongSubtitle(
                         song: song,
                         l10n: l10n,
-                        parentContext: parentContext,
+                        baseColor: Colors.white54,
+                        onBeforeNavigate: () => Navigator.pop(context),
                       ),
                     ],
                   ),
@@ -616,149 +615,4 @@ class _SongOptionsSheetContent extends ConsumerWidget {
 
     return sheetContent;
   }
-}
-
-class _ClickableSongSubtitle extends ConsumerStatefulWidget {
-  final Song song;
-  final AppLocalizations l10n;
-  final BuildContext parentContext;
-
-  const _ClickableSongSubtitle({
-    required this.song,
-    required this.l10n,
-    required this.parentContext,
-  });
-
-  @override
-  ConsumerState<_ClickableSongSubtitle> createState() =>
-      _ClickableSongSubtitleState();
-}
-
-class _ClickableSongSubtitleState
-    extends ConsumerState<_ClickableSongSubtitle> {
-  bool _hoverArtist = false;
-  bool _hoverAlbum = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final artist = widget.song.artist ?? widget.l10n.unknownArtist;
-    final album = widget.song.album;
-    final hasAlbum = album != null && album.isNotEmpty;
-    final accentColor = Color(ref.watch(settingsProvider).accentColor);
-
-    final defaultStyle = AppFonts.jostStyle(
-      color: Colors.white54,
-      fontSize: 13,
-    );
-
-    return Text.rich(
-      TextSpan(
-        style: defaultStyle,
-        children: [
-          TextSpan(
-            text: artist,
-            style: defaultStyle.copyWith(
-              color: _hoverArtist ? accentColor : Colors.white54,
-              decoration:
-                  _hoverArtist ? TextDecoration.underline : TextDecoration.none,
-              decorationColor: accentColor,
-            ),
-            mouseCursor: SystemMouseCursors.click,
-            onEnter: (_) => setState(() => _hoverArtist = true),
-            onExit: (_) => setState(() => _hoverArtist = false),
-            recognizer: TapGestureRecognizer()
-              ..onTap = () {
-                Navigator.pop(context);
-                _navigateToArtist(
-                    widget.parentContext, ref, widget.song, widget.l10n);
-              },
-          ),
-          if (hasAlbum) ...[
-            TextSpan(
-              text: ' · ',
-              style: defaultStyle,
-            ),
-            TextSpan(
-              text: album,
-              style: defaultStyle.copyWith(
-                color: _hoverAlbum ? accentColor : Colors.white54,
-                decoration:
-                    _hoverAlbum ? TextDecoration.underline : TextDecoration.none,
-                decorationColor: accentColor,
-              ),
-              mouseCursor: SystemMouseCursors.click,
-              onEnter: (_) => setState(() => _hoverAlbum = true),
-              onExit: (_) => setState(() => _hoverAlbum = false),
-              recognizer: TapGestureRecognizer()
-                ..onTap = () {
-                  Navigator.pop(context);
-                  _navigateToAlbum(
-                      widget.parentContext, ref, widget.song);
-                },
-            ),
-          ],
-        ],
-      ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
-  }
-}
-
-Future<void> _navigateToArtist(
-  BuildContext context,
-  WidgetRef ref,
-  Song song,
-  AppLocalizations l10n,
-) async {
-  if (song.artist == null || song.artist!.isEmpty) return;
-
-  final artistSongs = await DbService.isar.songs
-      .filter()
-      .artistEqualTo(song.artist!)
-      .or()
-      .albumArtistEqualTo(song.artist!)
-      .findAll();
-
-  final artist = await DbService.isar.artists
-      .filter()
-      .nameEqualTo(song.artist!)
-      .findFirst();
-
-  ref.read(appNavigationProvider.notifier).showCollection(
-        title: song.artist!,
-        subtitle: l10n.artists,
-        art: artist?.artPath ?? song.artPath,
-        imageUrl: artist?.artistImageUrl,
-        images: artist?.artistImages ?? const [],
-        songs: artistSongs,
-        highlightItem: NavItem.artists,
-      );
-}
-
-Future<void> _navigateToAlbum(
-  BuildContext context,
-  WidgetRef ref,
-  Song song,
-) async {
-  final albumName = song.album;
-  if (albumName == null || albumName.isEmpty) return;
-
-  final albumSongs = await DbService.isar.songs
-      .filter()
-      .albumEqualTo(albumName)
-      .findAll();
-
-  final album = await DbService.isar.albums
-      .filter()
-      .nameEqualTo(albumName)
-      .findFirst();
-
-  ref.read(appNavigationProvider.notifier).showCollection(
-        title: albumName,
-        subtitle: song.artist,
-        art: album?.artPath ?? song.artPath,
-        songs: albumSongs,
-        highlightItem: NavItem.albums,
-      );
 }
