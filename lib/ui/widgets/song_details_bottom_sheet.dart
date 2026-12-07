@@ -196,37 +196,32 @@ class SongDetailsBottomSheet extends ConsumerWidget {
     WidgetRef ref,
     AppLocalizations l10n,
   ) async {
-    final albumName = song.album;
-    if (albumName == null) return;
+    if (song.album == null || song.album!.trim().isEmpty) return;
     Navigator.pop(context);
 
     ref.read(appNavigationProvider.notifier).setPlayerExpansion(false);
 
-    final ownerArtist = AlbumKeyUtils.songAlbumOwner(song);
+    final ctx = await AlbumKeyUtils.resolveSongAlbumContext(DbService.isar, song);
+    if (ctx.albumName.isEmpty) return;
+
     final album = await AlbumKeyUtils.findAlbum(
       DbService.isar,
-      albumName: albumName,
-      albumArtist: ownerArtist,
-    );
-
-    final albumSongs = await AlbumKeyUtils.querySongsForAlbum(
-      DbService.isar,
-      albumName: albumName,
-      albumArtist: ownerArtist,
+      albumName: ctx.albumName,
+      albumArtist: ctx.ownerArtist,
     );
 
     final displayArtist =
-        AlbumKeyUtils.resolveAlbumDisplayArtist(albumSongs, album?.artist) ??
-        ownerArtist;
+        AlbumKeyUtils.resolveAlbumDisplayArtist(ctx.songs, album?.artist) ??
+        ctx.ownerArtist;
 
     ref
         .read(appNavigationProvider.notifier)
         .showCollection(
-          title: albumName,
+          title: ctx.albumName,
           subtitle: displayArtist ?? l10n.albums,
           artist: displayArtist,
           art: album?.artPath ?? song.artPath,
-          songs: albumSongs,
+          songs: ctx.songs,
           highlightItem: NavItem.albums,
         );
   }

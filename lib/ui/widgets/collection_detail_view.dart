@@ -773,13 +773,17 @@ class CollectionDetailView extends ConsumerWidget {
                   } else {
                     final artist = await resolveArtist();
                     if (!context.mounted) return;
+                    final allSongs = ref.read(libraryProvider).songs;
+                    final grouping = AlbumKeyUtils.groupSongsByAlbum(allSongs);
                     final albumKeys = songsToRender
                         .where((s) => s.album != null && s.album!.isNotEmpty)
                         .map(
-                          (s) => AlbumKeyUtils.albumGroupKey(
-                            s.album!,
-                            AlbumKeyUtils.songAlbumOwner(s),
-                          ),
+                          (s) =>
+                              grouping.keyBySongPath[s.path.toLowerCase()] ??
+                              AlbumKeyUtils.albumGroupKey(
+                                s.album!,
+                                AlbumKeyUtils.songAlbumOwner(s),
+                              ),
                         )
                         .toSet();
                     final albums = ref

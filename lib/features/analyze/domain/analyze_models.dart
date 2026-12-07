@@ -357,18 +357,25 @@ class AnalyzeSnapshot {
       ),
     );
 
+    final albumGrouping = AlbumKeyUtils.groupSongsByAlbum(songs);
     final topAlbums = _rankBy<AlbumStat>(
       playedSongs,
       scoreOf: scoreOf,
-      keyOf: (s) => AlbumKeyUtils.albumGroupKey(
-        s.album ?? 'Unknown Album',
-        AlbumKeyUtils.songAlbumOwner(s),
-      ),
+      keyOf: (s) =>
+          albumGrouping.keyBySongPath[s.path.toLowerCase()] ??
+          AlbumKeyUtils.albumGroupKey(
+            s.album ?? 'Unknown Album',
+            AlbumKeyUtils.songAlbumOwner(s),
+          ),
       cap: 10,
       build: (_, plays, count, share, rank, sample) => AlbumStat(
         rank: rank,
         name: AlbumKeyUtils.cleanText(sample.album) ?? 'Unknown Album',
-        artist: AlbumKeyUtils.songAlbumOwner(sample),
+        artist: albumGrouping.ownerBySongPath.containsKey(
+          sample.path.toLowerCase(),
+        )
+            ? albumGrouping.ownerBySongPath[sample.path.toLowerCase()]
+            : AlbumKeyUtils.songAlbumOwner(sample),
         totalPlays: plays,
         songCount: count,
         share: share,

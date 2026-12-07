@@ -4,18 +4,25 @@ import 'dart:io';
 import 'lyrics_formats/embedded_lyrics_reader.dart';
 
 class MetadataService {
-  static Future<String?> getEmbeddedLyrics(String path) async {
-    // Pure-Dart reader handles ID3v2 (SYLT + USLT + TXXX), FLAC, OGG/Opus,
-    // MP4/M4A (©lyr + ----), and WAV/AIFF without needing external ffprobe.
-    final native = await EmbeddedLyricsReader.readFile(path);
-    if (native != null && native.trim().isNotEmpty) {
+  static Future<EmbeddedContainerExtras> readEmbeddedExtras(String path) async {
+    // Pure-Dart reader handles ID3v2 (SYLT/USLT/TXXX/TCMP), FLAC, OGG/Opus,
+    // MP4/M4A (©lyr/cpil/----), and WAV/AIFF without needing external ffprobe.
+    final native = await EmbeddedLyricsReader.readExtrasFromFile(path);
+    if ((native.lyrics != null && native.lyrics!.trim().isNotEmpty) ||
+        native.isCompilation) {
       return native;
     }
     if (Platform.isLinux || Platform.isWindows) {
-      return await _getLyricsWithFfprobe(path);
+      return (lyrics: await _getLyricsWithFfprobe(path), isCompilation: false);
     }
-    return null;
+    return (lyrics: null, isCompilation: false);
   }
+
+  static Future<String?> getEmbeddedLyrics(String path) async =>
+      (await readEmbeddedExtras(path)).lyrics;
+
+  static Future<bool> isCompilationAlbum(String path) async =>
+      (await EmbeddedLyricsReader.readExtrasFromFile(path)).isCompilation;
 
   static Future<String?> _getLyricsWithFfprobe(String path) async {
     try {

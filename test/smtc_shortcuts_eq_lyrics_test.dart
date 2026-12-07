@@ -392,5 +392,42 @@ void main() {
       expect(EmbeddedLyricsReader.isLyricsTagKey('UNSYNCED LYRICS'), isTrue);
       expect(EmbeddedLyricsReader.isLyricsTagKey('title'), isFalse);
     });
+
+    test('detects ID3 TCMP, FLAC COMPILATION, and MP4 cpil compilation flags', () async {
+      final tmp = await Directory.systemTemp.createTemp('looper_comp_test_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      // ID3 TCMP=1
+      final tcmpTag = buildId3TagWithFrame('TCMP', [3, ...utf8.encode('1')]);
+      final id3Extras = Id3SyltReader.readExtrasFromTag(tcmpTag);
+      expect(id3Extras.isCompilation, isTrue);
+
+      // FLAC COMPILATION=1
+      final vc = buildVorbisCommentPayload({'COMPILATION': '1'});
+      final flacFile = File('${tmp.path}/comp.flac');
+      await flacFile.writeAsBytes([
+        ...utf8.encode('fLaC'),
+        0x84,
+        (vc.length >> 16) & 0xFF,
+        (vc.length >> 8) & 0xFF,
+        vc.length & 0xFF,
+        ...vc,
+      ]);
+      expect((await EmbeddedLyricsReader.readExtrasFromFile(flacFile.path)).isCompilation, isTrue);
+
+      // MP4 cpil=1
+      final cpilData = buildMp4Box('data', [0, 0, 0, 21, 0, 0, 0, 0, 1]);
+      final cpilBox = buildMp4Box('cpil', cpilData);
+      final ilstBox = buildMp4Box('ilst', cpilBox);
+      final metaBox = buildMp4Box('meta', [0, 0, 0, 0, ...ilstBox]);
+      final udtaBox = buildMp4Box('udta', metaBox);
+      final moovBox = buildMp4Box('moov', udtaBox);
+      final ftypBox = buildMp4Box('ftyp', utf8.encode('M4A \x00\x00\x00\x00M4A '));
+      final m4aFile = File('${tmp.path}/comp.m4a');
+      await m4aFile.writeAsBytes([...ftypBox, ...moovBox]);
+      expect((await EmbeddedLyricsReader.readExtrasFromFile(m4aFile.path)).isCompilation, isTrue);
+    });
   });
 }

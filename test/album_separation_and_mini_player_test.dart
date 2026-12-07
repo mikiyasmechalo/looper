@@ -14,6 +14,8 @@ Song _makeSong({
   String? artist,
   String? album,
   String? albumArtist,
+  int? trackNumber,
+  int? discNumber,
 }) {
   return Song()
     ..path = path
@@ -21,6 +23,8 @@ Song _makeSong({
     ..artist = artist
     ..album = album
     ..albumArtist = albumArtist
+    ..trackNumber = trackNumber
+    ..discNumber = discNumber
     ..dateAdded = DateTime(2026, 1, 1);
 }
 
@@ -92,6 +96,108 @@ void main() {
       expect(
         AlbumKeyUtils.resolveAlbumDisplayArtist(songs, 'Featured Guest, Main Artist'),
         'Main Artist',
+      );
+    });
+
+    test('keeps tagged compilation like US Billboard Top 100 as 1 album', () {
+      final songs = [
+        for (int i = 1; i <= 10; i++)
+          _makeSong(
+            path: 'C:/Music/Billboard/$i.mp3',
+            title: 'Hit $i',
+            artist: 'Artist $i',
+            albumArtist: 'Various Artists',
+            album: 'US Billboard Top 100 Single Charts',
+            trackNumber: i,
+          ),
+      ];
+
+      final grouped = AlbumKeyUtils.groupSongsByAlbum(songs);
+      expect(grouped.groups.length, 1);
+      expect(grouped.groups.first.artist, 'Various Artists');
+      expect(grouped.groups.first.songs.length, 10);
+    });
+
+    test('keeps untagged multi-artist compilation folder (including CD1/CD2) as 1 Various Artists album', () {
+      final songs = [
+        _makeSong(
+          path: 'C:/Music/US Billboard Top 100/CD1/01.mp3',
+          title: 'Chart Hit 1',
+          artist: 'Drake',
+          album: 'US Billboard Top 100 Single Charts',
+          trackNumber: 1,
+          discNumber: 1,
+        ),
+        _makeSong(
+          path: 'C:/Music/US Billboard Top 100/CD1/02.mp3',
+          title: 'Chart Hit 2',
+          artist: 'Billie Eilish',
+          album: 'US Billboard Top 100 Single Charts',
+          trackNumber: 2,
+          discNumber: 1,
+        ),
+        _makeSong(
+          path: 'C:/Music/US Billboard Top 100/CD2/01.mp3',
+          title: 'Chart Hit 3',
+          artist: 'SZA',
+          album: 'US Billboard Top 100 Single Charts',
+          trackNumber: 1,
+          discNumber: 2,
+        ),
+      ];
+
+      final grouped = AlbumKeyUtils.groupSongsByAlbum(songs);
+      expect(grouped.groups.length, 1);
+      expect(grouped.groups.first.artist, AlbumKeyUtils.variousArtists);
+      expect(grouped.groups.first.songs.length, 3);
+
+      final matched = AlbumKeyUtils.filterSongsForAlbum(
+        songs,
+        albumName: 'US Billboard Top 100 Single Charts',
+        albumArtist: AlbumKeyUtils.variousArtists,
+      );
+      expect(matched.length, 3);
+      expect(
+        AlbumKeyUtils.songMatchesAlbum(
+          songs.first,
+          albumName: 'US Billboard Top 100 Single Charts',
+          albumArtist: AlbumKeyUtils.variousArtists,
+          contextSongs: songs,
+        ),
+        isTrue,
+      );
+    });
+
+    test('keeps untagged same-named albums in separate artist folders separate and collapses featuring guests', () {
+      final songs = [
+        _makeSong(
+          path: 'C:/Music/Queen/Greatest Hits/01.flac',
+          title: 'Bohemian Rhapsody',
+          artist: 'Queen',
+          album: 'Greatest Hits',
+          trackNumber: 1,
+        ),
+        _makeSong(
+          path: 'C:/Music/Queen/Greatest Hits/02.flac',
+          title: 'Under Pressure',
+          artist: 'Queen feat. David Bowie',
+          album: 'Greatest Hits',
+          trackNumber: 2,
+        ),
+        _makeSong(
+          path: 'C:/Music/Fleetwood Mac/Greatest Hits/01.flac',
+          title: 'Dreams',
+          artist: 'Fleetwood Mac',
+          album: 'Greatest Hits',
+          trackNumber: 1,
+        ),
+      ];
+
+      final grouped = AlbumKeyUtils.groupSongsByAlbum(songs);
+      expect(grouped.groups.length, 2);
+      expect(
+        grouped.groups.map((g) => g.artist).toSet(),
+        {'Queen', 'Fleetwood Mac'},
       );
     });
   });

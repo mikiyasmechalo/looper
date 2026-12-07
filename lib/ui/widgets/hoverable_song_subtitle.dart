@@ -54,32 +54,25 @@ Future<void> navigateToAlbum(
   NavigationNotifier navNotifier,
   Song song,
 ) async {
-  final albumName = song.album;
-  if (albumName == null || albumName.isEmpty) return;
-
-  final ownerArtist = AlbumKeyUtils.songAlbumOwner(song);
-  final albumSongs = await AlbumKeyUtils.querySongsForAlbum(
-    DbService.isar,
-    albumName: albumName,
-    albumArtist: ownerArtist,
-  );
+  final ctx = await AlbumKeyUtils.resolveSongAlbumContext(DbService.isar, song);
+  if (ctx.albumName.isEmpty) return;
 
   final album = await AlbumKeyUtils.findAlbum(
     DbService.isar,
-    albumName: albumName,
-    albumArtist: ownerArtist,
+    albumName: ctx.albumName,
+    albumArtist: ctx.ownerArtist,
   );
 
   final displayArtist =
-      AlbumKeyUtils.resolveAlbumDisplayArtist(albumSongs, album?.artist) ??
-      ownerArtist;
+      AlbumKeyUtils.resolveAlbumDisplayArtist(ctx.songs, album?.artist) ??
+      ctx.ownerArtist;
 
   navNotifier.showCollection(
-    title: albumName,
+    title: ctx.albumName,
     subtitle: displayArtist,
     artist: displayArtist,
     art: album?.artPath ?? song.artPath,
-    songs: albumSongs,
+    songs: ctx.songs,
     highlightItem: NavItem.albums,
   );
 }

@@ -424,17 +424,22 @@ class LibraryScanner {
         } catch (_) {}
       }
 
+      final embeddedExtras = await MetadataService.readEmbeddedExtras(file.path);
+      final resolvedAlbumArtist =
+          AlbumKeyUtils.cleanText(metadata?.albumArtist) ??
+          (embeddedExtras.isCompilation ? 'Various Artists' : null);
+
       String? artPath;
       if (metadata?.picture != null) {
         artPath = await saveAlbumArt(
           metadata?.album ?? 'unknown',
           metadata!.picture!.data,
-          artistName: AlbumKeyUtils.cleanText(metadata.albumArtist) ??
+          artistName: resolvedAlbumArtist ??
               AlbumKeyUtils.cleanText(metadata.artist),
         );
       }
 
-      final lyrics = await MetadataService.getEmbeddedLyrics(file.path);
+      final lyrics = embeddedExtras.lyrics;
 
       final fileDate = getFileAddedDate(file);
 
@@ -443,7 +448,7 @@ class LibraryScanner {
         ..title = metadata?.title ?? p.basenameWithoutExtension(file.path)
         ..artist = metadata?.artist ?? 'Unknown Artist'
         ..album = metadata?.album ?? 'Unknown Album'
-        ..albumArtist = metadata?.albumArtist
+        ..albumArtist = resolvedAlbumArtist
         ..genre = metadata?.genre
         ..duration = metadata?.durationMs?.toInt()
         ..trackNumber = metadata?.trackNumber

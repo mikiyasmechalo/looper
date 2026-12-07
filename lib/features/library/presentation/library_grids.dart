@@ -100,16 +100,12 @@ class _AlbumsGridState extends ConsumerState<AlbumsGrid> {
             ? (a.year ?? 0).compareTo(b.year ?? 0)
             : (b.year ?? 0).compareTo(a.year ?? 0));
       case AlbumSortOption.songCount:
-        final counts = <String, int>{};
-        for (final song in ref.read(libraryProvider).songs) {
-          if (song.album != null) {
-            final key = AlbumKeyUtils.albumGroupKey(
-              song.album!,
-              AlbumKeyUtils.songAlbumOwner(song),
-            );
-            counts[key] = (counts[key] ?? 0) + 1;
-          }
-        }
+        final grouped = AlbumKeyUtils.groupSongsByAlbum(
+          ref.read(libraryProvider).songs,
+        );
+        final counts = <String, int>{
+          for (final g in grouped.groups) g.key: g.songs.length,
+        };
         list.sort((a, b) {
           final ka = AlbumKeyUtils.albumGroupKey(a.name, a.artist);
           final kb = AlbumKeyUtils.albumGroupKey(b.name, b.artist);
@@ -461,20 +457,14 @@ class _AlbumsGridState extends ConsumerState<AlbumsGrid> {
   List<List<Song>> _allAlbumsGroups(WidgetRef ref, List<Album> albums) {
     // Use the already-loaded in-memory library instead of a blocking DB query,
     // so the menu opens instantly.
-    final allSongs = ref.read(libraryProvider).songs;
-    final byAlbum = <String, List<Song>>{};
-    for (final s in allSongs) {
-      final albumName = s.album;
-      if (albumName == null || albumName.isEmpty) continue;
-      final key = AlbumKeyUtils.albumGroupKey(
-        albumName,
-        AlbumKeyUtils.songAlbumOwner(s),
-      );
-      (byAlbum[key] ??= []).add(s);
-    }
-    for (final group in byAlbum.values) {
-      group.sort((a, b) => (a.trackNumber ?? 0).compareTo(b.trackNumber ?? 0));
-    }
+    final grouped = AlbumKeyUtils.groupSongsByAlbum(
+      ref.read(libraryProvider).songs,
+    );
+    final byAlbum = <String, List<Song>>{
+      for (final g in grouped.groups)
+        g.key: List<Song>.from(g.songs)
+          ..sort((a, b) => (a.trackNumber ?? 0).compareTo(b.trackNumber ?? 0)),
+    };
     return [
       for (final album in albums)
         if (byAlbum[AlbumKeyUtils.albumGroupKey(album.name, album.artist)]
@@ -508,15 +498,20 @@ class _AlbumCardState extends ConsumerState<_AlbumCard> {
         !settings.disableBlur &&
         !settings.isBatterySaverActive;
     final isCurrentAlbum = ref.watch(
-      playbackProvider.select(
-        (s) =>
-            s.currentSong != null &&
-            AlbumKeyUtils.songMatchesAlbum(
-              s.currentSong!,
-              albumName: album.name,
-              albumArtist: album.artist,
-            ),
-      ),
+      playbackProvider.select((s) {
+        final cur = s.currentSong;
+        if (cur == null) return false;
+        if (AlbumKeyUtils.cleanText(cur.album)?.toLowerCase() !=
+            album.name.trim().toLowerCase()) {
+          return false;
+        }
+        return AlbumKeyUtils.songMatchesAlbum(
+          cur,
+          albumName: album.name,
+          albumArtist: album.artist,
+          contextSongs: ref.read(libraryProvider).songs,
+        );
+      }),
     );
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
     final nav = ref.watch(appNavigationProvider);

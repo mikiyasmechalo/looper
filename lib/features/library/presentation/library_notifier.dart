@@ -725,18 +725,10 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
 
       // Load all albums and artists
       final allAlbums = await DbService.isar.albums.where().findAll();
-      final albumsToDelete = allAlbums
-          .where(
-            (a) => !remainingSongs.any(
-              (s) => AlbumKeyUtils.songMatchesAlbum(
-                s,
-                albumName: a.name,
-                albumArtist: a.artist,
-              ),
-            ),
-          )
-          .map((a) => a.id)
-          .toList();
+      final albumsToDelete = AlbumKeyUtils.findOrphanedAlbumIds(
+        allAlbums,
+        remainingSongs,
+      );
       if (albumsToDelete.isNotEmpty) {
         await DbService.isar.albums.deleteAll(albumsToDelete);
       }
@@ -767,18 +759,10 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
         }
 
         final allAlbums = await DbService.isar.albums.where().findAll();
-        final albumsToDelete = allAlbums
-            .where(
-              (a) => !remainingSongs.any(
-                (s) => AlbumKeyUtils.songMatchesAlbum(
-                  s,
-                  albumName: a.name,
-                  albumArtist: a.artist,
-                ),
-              ),
-            )
-            .map((a) => a.id)
-            .toList();
+        final albumsToDelete = AlbumKeyUtils.findOrphanedAlbumIds(
+          allAlbums,
+          remainingSongs,
+        );
         if (albumsToDelete.isNotEmpty) {
           await DbService.isar.albums.deleteAll(albumsToDelete);
         }

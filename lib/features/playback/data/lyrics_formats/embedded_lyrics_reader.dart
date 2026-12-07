@@ -4,10 +4,13 @@ import 'dart:typed_data';
 
 import 'id3_sylt_reader.dart';
 
-/// Reads embedded lyrics natively in pure Dart across ID3v2 (`SYLT`, `USLT`,
-/// `TXXX`), FLAC (`VORBIS_COMMENT`), OGG/OPUS (`\x03vorbis`, `OpusTags`,
-/// Ogg-FLAC), MP4/M4A (`©lyr`, `----`), and WAV/AIFF (`id3 ` chunk), so local
-/// playback and library scanning do not depend on an external `ffprobe` binary.
+typedef EmbeddedContainerExtras = ({String? lyrics, bool isCompilation});
+
+/// Reads embedded lyrics and compilation flags (`TCMP`/`TCP`, `cpil`,
+/// `COMPILATION`) natively in pure Dart across ID3v2, FLAC (`VORBIS_COMMENT`),
+/// OGG/OPUS (`\x03vorbis`, `OpusTags`, Ogg-FLAC), MP4/M4A (`©lyr`, `cpil`,
+/// `----`), and WAV/AIFF (`id3 ` chunk), so local playback and library
+/// scanning do not depend on an external `ffprobe` binary.
 class EmbeddedLyricsReader {
   static const int _maxBlockBytes = 16 * 1024 * 1024;
   static const int _maxOggPagesToInspect = 128;
@@ -60,6 +63,11 @@ class EmbeddedLyricsReader {
         key.startsWith('syncedlyrics-');
   }
 
+  static bool _isTruthyCompilationValue(String rawValue) {
+    final v = rawValue.replaceAll('\x00', '').trim().toLowerCase();
+    return v == '1' || v == 'true' || v == 'yes';
+  }
+
   /// Extracts lyrics from a tag map, preferring timed/LRC lyrics if present.
   static String? extractFromTagMap(Map<String, dynamic> tags) {
     String? plainFallback;
@@ -74,19 +82,26 @@ class EmbeddedLyricsReader {
   }
 
   /// Reads embedded lyrics from [path], returning null if none found or unreadable.
-  static Future<String?> readFile(String path) async {
+  static Future<String?> readFile(String path) async =>
+      (await readExtrasFromFile(path)).lyrics;
+
+  /// Reads both embedded lyrics and compilation flag in a single file pass.
+  static Future<EmbeddedContainerExtras> readExtrasFromFile(String path) async {
     RandomAccessFile? raf;
     try {
       final file = File(path);
-      if (!await file.exists()) return null;
+      if (!await file.exists()) {
+        return (lyrics: null, isCompilation: false);
+      }
       raf = await file.open();
       final length = await raf.length();
-      if (length < 12) return null;
+      if (length < 12) return (lyrics: null, isCompilation: false);
 
       final head = await raf.read(16);
-      if (head.length < 12) return null;
+      if (head.length < 12) return (lyrics: null, isCompilation: false);
 
       String? untimedFallback;
+      bool isCompilation = false;
       var startOffset = 0;
 
       // Some files (MP3, WAV, FLAC) begin with an ID3v2 header.
@@ -94,39 +109,47 @@ class EmbeddedLyricsReader {
       if (id3Size != null) {
         final tagBytes = await Id3SyltReader.readTagBytesFromRaf(raf);
         if (tagBytes != null) {
-          final id3Lyrics = Id3SyltReader.readLyricsFromTag(
+          final id3 = Id3SyltReader.readExtrasFromTag(
             tagBytes,
             isLyricsKey: isLyricsTagKey,
           );
+          if (id3.isCompilation) isCompilation = true;
+          final id3Lyrics = id3.lyrics;
           if (id3Lyrics != null && id3Lyrics.trim().isNotEmpty) {
-            if (_lrcTimePattern.hasMatch(id3Lyrics)) return id3Lyrics;
+            if (_lrcTimePattern.hasMatch(id3Lyrics) && isCompilation) {
+              return (lyrics: id3Lyrics, isCompilation: true);
+            }
             untimedFallback = id3Lyrics;
           }
         }
         startOffset = 10 + id3Size;
-        if (startOffset + 12 >= length) return untimedFallback;
+        if (startOffset + 12 >= length) {
+          return (lyrics: untimedFallback, isCompilation: isCompilation);
+        }
         await raf.setPosition(startOffset);
       } else {
         await raf.setPosition(0);
       }
 
       final containerHead = startOffset == 0 ? head : await raf.read(16);
-      if (containerHead.length < 12) return untimedFallback;
+      if (containerHead.length < 12) {
+        return (lyrics: untimedFallback, isCompilation: isCompilation);
+      }
 
-      String? containerLyrics;
+      EmbeddedContainerExtras container = (lyrics: null, isCompilation: false);
       if (_matchesAscii(containerHead, 0, 'fLaC')) {
-        containerLyrics = await _readFlac(raf, startOffset + 4, length);
+        container = await _readFlac(raf, startOffset + 4, length);
       } else if (_matchesAscii(containerHead, 0, 'OggS')) {
-        containerLyrics = await _readOgg(raf, startOffset, length);
+        container = await _readOgg(raf, startOffset, length);
       } else if (_matchesAscii(containerHead, 4, 'ftyp')) {
-        containerLyrics = await _readMp4(raf, startOffset, length);
+        container = await _readMp4(raf, startOffset, length);
       } else if ((_matchesAscii(containerHead, 0, 'RIFF') &&
               _matchesAscii(containerHead, 8, 'WAVE')) ||
           (_matchesAscii(containerHead, 0, 'FORM') &&
               (_matchesAscii(containerHead, 8, 'AIFF') ||
                   _matchesAscii(containerHead, 8, 'AIFC')))) {
         final littleEndian = _matchesAscii(containerHead, 0, 'RIFF');
-        containerLyrics = await _readRiffOrAiff(
+        container = await _readRiffOrAiff(
           raf,
           startOffset + 12,
           length,
@@ -134,15 +157,18 @@ class EmbeddedLyricsReader {
         );
       }
 
+      isCompilation = isCompilation || container.isCompilation;
+      final containerLyrics = container.lyrics;
       if (containerLyrics != null && containerLyrics.trim().isNotEmpty) {
         if (_lrcTimePattern.hasMatch(containerLyrics) ||
-            untimedFallback == null) {
-          return containerLyrics;
+            untimedFallback == null ||
+            !_lrcTimePattern.hasMatch(untimedFallback)) {
+          return (lyrics: containerLyrics, isCompilation: isCompilation);
         }
       }
-      return untimedFallback;
+      return (lyrics: untimedFallback, isCompilation: isCompilation);
     } catch (_) {
-      return null;
+      return (lyrics: null, isCompilation: false);
     } finally {
       await raf?.close();
     }
@@ -150,19 +176,28 @@ class EmbeddedLyricsReader {
 
   /// Parses VorbisComment bytes (starting at vendor_length uint32 LE) directly,
   /// skipping decoding huge binary fields such as METADATA_BLOCK_PICTURE.
-  static String? parseVorbisComment(Uint8List bytes) {
-    if (bytes.length < 8) return null;
+  static String? parseVorbisComment(Uint8List bytes) =>
+      parseVorbisCommentExtras(bytes).lyrics;
+
+  /// Parses both lyrics and `COMPILATION` tag from a VorbisComment block.
+  static EmbeddedContainerExtras parseVorbisCommentExtras(Uint8List bytes) {
+    if (bytes.length < 8) return (lyrics: null, isCompilation: false);
     var pos = 0;
     final vendorLen = _uint32Le(bytes, pos);
     pos += 4;
-    if (vendorLen < 0 || pos + vendorLen + 4 > bytes.length) return null;
+    if (vendorLen < 0 || pos + vendorLen + 4 > bytes.length) {
+      return (lyrics: null, isCompilation: false);
+    }
     pos += vendorLen;
 
     final commentCount = _uint32Le(bytes, pos);
     pos += 4;
-    if (commentCount <= 0) return null;
+    if (commentCount <= 0) return (lyrics: null, isCompilation: false);
 
+    String? timedLyrics;
     String? plainFallback;
+    bool isCompilation = false;
+
     for (var i = 0; i < commentCount; i++) {
       if (pos + 4 > bytes.length) break;
       final itemLen = _uint32Le(bytes, pos);
@@ -173,7 +208,16 @@ class EmbeddedLyricsReader {
       if (eqIdx > pos && eqIdx < itemEnd) {
         final key = utf8
             .decode(Uint8List.sublistView(bytes, pos, eqIdx), allowMalformed: true);
-        if (isLyricsTagKey(key)) {
+        final lowerKey = key.trim().toLowerCase();
+        if (lowerKey == 'compilation' || lowerKey == 'tcmp' || lowerKey == 'cpil') {
+          final val = utf8.decode(
+            Uint8List.sublistView(bytes, eqIdx + 1, itemEnd),
+            allowMalformed: true,
+          );
+          if (_isTruthyCompilationValue(val)) {
+            isCompilation = true;
+          }
+        } else if (isLyricsTagKey(key)) {
           final value = utf8
               .decode(
                 Uint8List.sublistView(bytes, eqIdx + 1, itemEnd),
@@ -183,23 +227,29 @@ class EmbeddedLyricsReader {
               .replaceAll('\r', '')
               .trim();
           if (value.isNotEmpty) {
-            if (_lrcTimePattern.hasMatch(value)) return value;
-            plainFallback ??= value;
+            if (_lrcTimePattern.hasMatch(value)) {
+              timedLyrics ??= value;
+            } else {
+              plainFallback ??= value;
+            }
           }
         }
       }
       pos = itemEnd;
     }
-    return plainFallback;
+    return (lyrics: timedLyrics ?? plainFallback, isCompilation: isCompilation);
   }
 
-  static Future<String?> _readFlac(
+  static Future<EmbeddedContainerExtras> _readFlac(
     RandomAccessFile raf,
     int offset,
     int fileLength,
   ) async {
     var pos = offset;
+    String? timed;
     String? untimed;
+    bool isCompilation = false;
+
     for (var block = 0; block < 128 && pos + 4 <= fileLength; block++) {
       await raf.setPosition(pos);
       final header = await raf.read(4);
@@ -213,20 +263,25 @@ class EmbeddedLyricsReader {
 
       if (blockType == 4 && blockLength <= _maxBlockBytes) {
         final payload = Uint8List.fromList(await raf.read(blockLength));
-        final found = parseVorbisComment(payload);
+        final parsed = parseVorbisCommentExtras(payload);
+        if (parsed.isCompilation) isCompilation = true;
+        final found = parsed.lyrics;
         if (found != null) {
-          if (_lrcTimePattern.hasMatch(found)) return found;
-          untimed ??= found;
+          if (_lrcTimePattern.hasMatch(found)) {
+            timed ??= found;
+          } else {
+            untimed ??= found;
+          }
         }
       }
 
       pos = dataEnd;
       if (isLast) break;
     }
-    return untimed;
+    return (lyrics: timed ?? untimed, isCompilation: isCompilation);
   }
 
-  static Future<String?> _readOgg(
+  static Future<EmbeddedContainerExtras> _readOgg(
     RandomAccessFile raf,
     int offset,
     int fileLength,
@@ -273,9 +328,11 @@ class EmbeddedLyricsReader {
       for (final segLen in segTable) {
         if (segLen > 0) {
           if (packetBuilder.length + segLen > _maxBlockBytes) {
-            return null;
+            return (lyrics: null, isCompilation: false);
           }
-          packetBuilder.add(Uint8List.sublistView(payload, segOffset, segOffset + segLen));
+          packetBuilder.add(
+            Uint8List.sublistView(payload, segOffset, segOffset + segLen),
+          );
           segOffset += segLen;
         }
         if (segLen < 255) {
@@ -288,24 +345,28 @@ class EmbeddedLyricsReader {
               (packet.length >= 8 &&
                   packet[0] != 0x7F &&
                   (packet[0] & 0x7F) == 4);
-          final found = _inspectOggHeaderPacket(packet);
-          if (found != null) return found;
-          if (isCommentHeader || _isLikelyAudioPacket(packet)) return null;
+          final parsed = _inspectOggHeaderPacket(packet);
+          if (isCommentHeader || parsed.lyrics != null || parsed.isCompilation) {
+            return parsed;
+          }
+          if (_isLikelyAudioPacket(packet)) {
+            return (lyrics: null, isCompilation: false);
+          }
         }
       }
       pos = payloadStart + payloadSize;
     }
-    return null;
+    return (lyrics: null, isCompilation: false);
   }
 
-  static String? _inspectOggHeaderPacket(Uint8List packet) {
+  static EmbeddedContainerExtras _inspectOggHeaderPacket(Uint8List packet) {
     if (packet.length >= 7 &&
         packet[0] == 0x03 &&
         _matchesAscii(packet, 1, 'vorbis')) {
-      return parseVorbisComment(Uint8List.sublistView(packet, 7));
+      return parseVorbisCommentExtras(Uint8List.sublistView(packet, 7));
     }
     if (packet.length >= 8 && _matchesAscii(packet, 0, 'OpusTags')) {
-      return parseVorbisComment(Uint8List.sublistView(packet, 8));
+      return parseVorbisCommentExtras(Uint8List.sublistView(packet, 8));
     }
     // Ogg FLAC metadata packet header: bit 7 is last-metadata-block flag,
     // lower 7 bits == 4 indicates VORBIS_COMMENT.
@@ -313,9 +374,9 @@ class EmbeddedLyricsReader {
         packet[0] != 0x7F &&
         (packet[0] & 0x7F) == 4 &&
         packet.length <= _maxBlockBytes) {
-      return parseVorbisComment(Uint8List.sublistView(packet, 4));
+      return parseVorbisCommentExtras(Uint8List.sublistView(packet, 4));
     }
-    return null;
+    return (lyrics: null, isCompilation: false);
   }
 
   static bool _isLikelyAudioPacket(Uint8List packet) {
@@ -324,21 +385,16 @@ class EmbeddedLyricsReader {
     if (packet.length >= 7 && _matchesAscii(packet, 1, 'vorbis')) {
       return packet[0] == 0x05;
     }
-    if (packet.length >= 8 &&
-        (_matchesAscii(packet, 0, 'OpusHead') ||
-            _matchesAscii(packet, 0, 'OpusTags'))) {
-      return false;
-    }
     return false;
   }
 
-  static Future<String?> _readMp4(
+  static Future<EmbeddedContainerExtras> _readMp4(
     RandomAccessFile raf,
     int offset,
     int fileLength,
   ) async {
     final moov = await _findMp4Box(raf, offset, fileLength, 'moov');
-    if (moov == null) return null;
+    if (moov == null) return (lyrics: null, isCompilation: false);
 
     // Usually moov -> udta -> meta -> ilst; also check direct moov -> meta -> ilst.
     ({int start, int end})? ilst;
@@ -355,10 +411,12 @@ class EmbeddedLyricsReader {
         ilst = await _findMp4Box(raf, meta.start + 4, meta.end, 'ilst');
       }
     }
-    if (ilst == null) return null;
+    if (ilst == null) return (lyrics: null, isCompilation: false);
 
     final ilstSize = ilst.end - ilst.start;
-    if (ilstSize <= 0 || ilstSize > _maxBlockBytes) return null;
+    if (ilstSize <= 0 || ilstSize > _maxBlockBytes) {
+      return (lyrics: null, isCompilation: false);
+    }
     await raf.setPosition(ilst.start);
     final bytes = Uint8List.fromList(await raf.read(ilstSize));
     return _parseMp4Ilst(bytes);
@@ -400,9 +458,12 @@ class EmbeddedLyricsReader {
     return null;
   }
 
-  static String? _parseMp4Ilst(Uint8List bytes) {
+  static EmbeddedContainerExtras _parseMp4Ilst(Uint8List bytes) {
     var pos = 0;
+    String? timedLyrics;
     String? plainFallback;
+    bool isCompilation = false;
+
     while (pos + 8 <= bytes.length) {
       final size = _uint32Be(bytes, pos);
       if (size < 8 || pos + size > bytes.length) break;
@@ -414,32 +475,45 @@ class EmbeddedLyricsReader {
           bytes[pos + 5] == 0x6C &&
           bytes[pos + 6] == 0x79 &&
           bytes[pos + 7] == 0x72;
+      final isCpil = _matchesAscii(bytes, pos + 4, 'cpil');
       final isFreeform = _matchesAscii(bytes, pos + 4, '----');
 
       if (isCopyrightLyr) {
         final text = _extractMp4DataText(Uint8List.sublistView(bytes, pos + 8, end));
         if (text != null) {
-          if (_lrcTimePattern.hasMatch(text)) return text;
-          plainFallback ??= text;
+          if (_lrcTimePattern.hasMatch(text)) {
+            timedLyrics ??= text;
+          } else {
+            plainFallback ??= text;
+          }
+        }
+      } else if (isCpil) {
+        if (_extractMp4BoolData(Uint8List.sublistView(bytes, pos + 8, end))) {
+          isCompilation = true;
         }
       } else if (isFreeform) {
-        final freeform = _extractMp4FreeformLyrics(
+        final freeform = _extractMp4Freeform(
           Uint8List.sublistView(bytes, pos + 8, end),
         );
-        if (freeform != null) {
-          if (_lrcTimePattern.hasMatch(freeform)) return freeform;
-          plainFallback ??= freeform;
+        if (freeform.isCompilation) isCompilation = true;
+        final text = freeform.lyrics;
+        if (text != null) {
+          if (_lrcTimePattern.hasMatch(text)) {
+            timedLyrics ??= text;
+          } else {
+            plainFallback ??= text;
+          }
         }
       }
       pos = end;
     }
-    return plainFallback;
+    return (lyrics: timedLyrics ?? plainFallback, isCompilation: isCompilation);
   }
 
-  static String? _extractMp4FreeformLyrics(Uint8List itemChildren) {
+  static EmbeddedContainerExtras _extractMp4Freeform(Uint8List itemChildren) {
     var pos = 0;
     String? name;
-    String? dataText;
+    Uint8List? dataBox;
     while (pos + 8 <= itemChildren.length) {
       final size = _uint32Be(itemChildren, pos);
       if (size < 8 || pos + size > itemChildren.length) break;
@@ -454,14 +528,48 @@ class EmbeddedLyricsReader {
             .replaceAll('\x00', '')
             .trim();
       } else if (type == 'data' && pos + 16 < end) {
-        dataText = _decodeMp4DataBox(Uint8List.sublistView(itemChildren, pos, end));
+        dataBox = Uint8List.sublistView(itemChildren, pos, end);
       }
       pos = end;
     }
-    if (name != null && isLyricsTagKey(name) && dataText != null) {
-      return dataText;
+    if (name == null || dataBox == null) {
+      return (lyrics: null, isCompilation: false);
     }
-    return null;
+    final lowerName = name.toLowerCase();
+    if (lowerName == 'compilation' || lowerName == 'itunescompilation') {
+      final boolVal = _isMp4DataTruthy(dataBox);
+      return (lyrics: null, isCompilation: boolVal);
+    }
+    if (isLyricsTagKey(name)) {
+      return (lyrics: _decodeMp4DataBox(dataBox), isCompilation: false);
+    }
+    return (lyrics: null, isCompilation: false);
+  }
+
+  static bool _extractMp4BoolData(Uint8List children) {
+    var pos = 0;
+    while (pos + 8 <= children.length) {
+      final size = _uint32Be(children, pos);
+      if (size < 8 || pos + size > children.length) break;
+      final end = pos + size;
+      if (_matchesAscii(children, pos + 4, 'data')) {
+        return _isMp4DataTruthy(Uint8List.sublistView(children, pos, end));
+      }
+      pos = end;
+    }
+    return false;
+  }
+
+  static bool _isMp4DataTruthy(Uint8List dataBox) {
+    if (dataBox.length <= 16) return false;
+    final dataType = _uint32Be(dataBox, 8) & 0x00FFFFFF;
+    final payload = Uint8List.sublistView(dataBox, 16);
+    // Data type 21 (signed BE int) or 0/implicit integer in `cpil`:
+    if (dataType == 21 || dataType == 0) {
+      return payload.any((b) => b != 0);
+    }
+    final text = _decodeMp4DataBox(dataBox);
+    return text != null && _isTruthyCompilationValue(text);
   }
 
   static String? _extractMp4DataText(Uint8List children) {
@@ -498,13 +606,15 @@ class EmbeddedLyricsReader {
     return cleaned.isEmpty ? null : cleaned;
   }
 
-  static Future<String?> _readRiffOrAiff(
+  static Future<EmbeddedContainerExtras> _readRiffOrAiff(
     RandomAccessFile raf,
     int offset,
     int fileLength, {
     required bool littleEndian,
   }) async {
     var pos = offset;
+    String? lyrics;
+    bool isCompilation = false;
     while (pos + 8 <= fileLength) {
       await raf.setPosition(pos);
       final header = await raf.read(8);
@@ -517,15 +627,18 @@ class EmbeddedLyricsReader {
 
       if (id == 'id3 ' && size >= 10 && size <= _maxBlockBytes) {
         final tagBytes = Uint8List.fromList(await raf.read(size));
-        final found = Id3SyltReader.readLyricsFromTag(
+        final parsed = Id3SyltReader.readExtrasFromTag(
           tagBytes,
           isLyricsKey: isLyricsTagKey,
         );
-        if (found != null && found.trim().isNotEmpty) return found;
+        if (parsed.isCompilation) isCompilation = true;
+        if (parsed.lyrics != null && parsed.lyrics!.trim().isNotEmpty) {
+          lyrics ??= parsed.lyrics;
+        }
       }
       pos = paddedEnd;
     }
-    return null;
+    return (lyrics: lyrics, isCompilation: isCompilation);
   }
 
   static bool _matchesAscii(List<int> bytes, int offset, String ascii) {

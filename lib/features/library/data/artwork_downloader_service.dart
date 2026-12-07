@@ -124,11 +124,14 @@ class ArtworkDownloaderService {
 
             // Also update associated album
             if (song.album != null) {
-              final ownerArtist = AlbumKeyUtils.songAlbumOwner(song);
+              final ctx = await AlbumKeyUtils.resolveSongAlbumContext(
+                DbService.isar,
+                song,
+              );
               final album = await AlbumKeyUtils.findAlbum(
                 DbService.isar,
-                albumName: song.album!,
-                albumArtist: ownerArtist,
+                albumName: ctx.albumName,
+                albumArtist: ctx.ownerArtist,
               );
               if (album != null && (album.artPath == null || album.artPath!.isEmpty)) {
                 album.artPath = artPath;

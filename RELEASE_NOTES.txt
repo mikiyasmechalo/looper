@@ -1,35 +1,50 @@
-# 🎵 Looper Player v1.0.0-beta.3 (Desktop Release)
+# Looper Player v1.0.0-beta.3 (Desktop Release)
 
-We are pleased to announce the third beta release of **Looper Player** (`v1.0.0-beta.3`), featuring Windows & Mini-Player refinements, unified audio visualizers, album/library accuracy fixes, offline embedded lyrics extraction, global focus hotkeys, and equalizer improvements.
-
----
-
-## ✨ What's New in v1.0.0-beta.3
-
-### 🎛️ Equalizer & Playback Polish
-* **EQ Persistence & Fine-Grained Control**: Fixed Equalizer edits and DSP effect toggles resetting when toggling EQ off and back on, and added `0.25 dB` mouse-wheel adjustments across the 18-band sliders, interactive graph, and Pre-amp without scrolling the page.
-* **Windows Action Center (SMTC) Artwork Fix**: Sequenced media session updates and flushed artwork transitions on Windows so consecutive tracks sharing cover art reliably display thumbnails.
-* **Unified Visualizers & Graceful Shutdown**: Consolidated visualizer engines and improved exit teardown to prevent audio cutouts and shutdown lag.
-
-### 🎤 Offline Embedded & Local Lyrics Improvements
-* **Pure-Dart Container Extraction**: Embedded lyrics now extract directly across ID3v2 (`SYLT`, `USLT`, `TXXX`), FLAC (`VORBIS_COMMENT`), OGG/Opus (`OpusTags`, `\x03vorbis`), MP4/M4A/ALAC (`©lyr`, `----`), and WAV/AIFF (`id3 `) without requiring an external `ffprobe` binary.
-* **Better Empty & Offline States**: Empty or metadata-only `.lrc`/`.txt` files no longer show a blank screen, No-Lyrics recovery offers **Enable Internet Access** when offline alongside provider and import actions, and lyrics popups surface when internet access is disabled.
-
-### ⌨️ Shortcuts, Mini Players & Window Behavior
-* **Global Bring-to-Focus Hotkey (`Ctrl + Alt + L`)**: Added a customizable system-wide shortcut to restore and focus Looper from anywhere.
-* **Shortcut Key Search & Press-to-Filter**: Keyboard shortcut search now supports key strings, aliases, unbound states, and direct keypress capture filtering.
-* **Mini-Player & Close UX**: Exiting to mini-player cleanly pops full-screen subroutes first, right-click menus handle trackpad taps/dismissal properly alongside custom tray popup controls, and **Shift+Click** on any Close button force-quits even when Close-to-Tray is enabled.
-* **Windows Taskbar & Aero Peek**: Improved rounded corners, thumbnail framing, Alt+Tab taskbar visibility toggles, and startup window restoration.
+We are pleased to announce the third beta release of **Looper Player** (`v1.0.0-beta.3`), bringing system tray mini-controls, mini-player synced lyrics, artist & album details, offline embedded lyrics support, global focus shortcuts, and broad Windows & UI fixes.
 
 ---
 
-## 📦 Downloads & Installation
+## New
 
-### 🪟 Windows (x64)
+* **Custom System Tray Popup**: Hover or click the tray icon to view the current track, cover art, a working seekbar, playback controls, Hide to Tray, and Quit buttons.
+* **Word & Character Synced Lyrics in Mini Players**: Mini Player and Corner Widget now support word-by-word and letter-by-letter synced lyrics, including background vocal lines.
+* **Artist & Album About Sheet + Release Dates**: View artist biographies, album info, and release dates directly from your library.
+* **Smarter Album & Compilation Grouping**: Albums by different artists sharing a title stay separate when tagged or stored separately, while multi-artist compilations and chart packs (including `Various Artists`, compilation-flagged tracks, and compilation folders) stay unified as single albums.
+* **Global Bring-to-Focus Shortcut (`Ctrl + Alt + L`)**: Restore and focus Looper from anywhere with a customizable system-wide shortcut.
+* **Shift + Click to Force Quit**: Hold `Shift` and click any Close button (Main window, Fullscreen player, or Mini Players) to quit Looper immediately even when Close to Tray is enabled.
+* **Mouse-Wheel Equalizer Control (`0.25 dB`)**: Scroll over the EQ sliders, interactive graph, or Pre-amp to fine-tune levels in `0.25 dB` steps without scrolling the page.
+* **Shortcut Key Search & Press-to-Filter**: Search keyboard shortcuts by typing key combinations (e.g. `ctrl+f`, `shift+right`) or click the keyboard icon to filter by pressing the shortcut directly.
+
+---
+
+## Improvements
+
+* **Built-In Embedded Lyrics Support**: Embedded lyrics now load out of the box across MP3, FLAC, OGG/Opus, M4A/MP4, and WAV tracks without requiring any external tools.
+* **Better No-Lyrics Screen & Offline Indicator**: When no lyrics are found, you now get quick actions to **Search Online** (or **Enable Internet Access** if offline), choose a provider, or import a local `.lrc`/`.txt` file. Lyrics option popups also clearly display when internet access is turned off.
+* **Unified Audio Visualizers**: Rebuilt and polished the Bars, Mirror, and Wave visualizers for smoother motion and better color contrast.
+* **Mini-Player & Taskbar Enhancements**: Added an option to hide mini-players from the `Alt+Tab` switcher, cleaner compact menus, and smoother trackpad volume scrolling.
+* **Library & Window Polish**: Faster artist grid scrolling, quicker track switching, and cleaner Windows taskbar previews with rounded corners.
+
+---
+
+## Bug Fixes
+
+* **Windows Action Center Artwork**: Fixed album cover thumbnails occasionally failing to appear for some songs on the Windows media overlay.
+* **Equalizer Persistence**: Fixed EQ adjustments and sound effect toggles not saving when turning the Equalizer off and back on.
+* **Mini-Player Shortcut on Subpages**: Switching to Mini Player while on Equalizer, Shortcuts, or Song Info now exits back to the main player view first instead of shrinking those pages.
+* **Empty Local Lyrics Files**: Fixed blank or metadata-only `.lrc`/`.txt` files showing an empty lyrics page.
+* **Mini-Player Right-Click Menu**: Fixed light right-clicks and two-finger trackpad taps failing to close the mini-player context menu.
+* **General Stability & UI Fixes**: Fixed shutdown lag and audio cutouts on exit, click freezes when opening artists/albums from song lists, stale artist images, album art cache eviction, sidebar search sizing/focus issues, and startup window restoration.
+
+---
+
+## Downloads & Installation
+
+### Windows (x64)
 * **Installer (`Looper-Setup-x64.exe`)**: Easy setup wizard that installs to local user programs (no admin rights needed), creates desktop/start-menu shortcuts, and associates common audio formats (`.mp3`, `.flac`, `.wav`, `.m4a`, `.ogg`, `.opus`, `.aac`).
 * **Portable (`looper-windows-x64-portable.zip`)**: Extract and launch `looper_player.exe` directly from any folder or USB drive with zero installation.
 
-### 🐧 Linux (x86_64)
+### Linux (x86_64)
 * **Debian / Ubuntu / Linux Mint**: Download and install `looper_1.0.0-beta.3_amd64.deb` (`sudo dpkg -i looper_*.deb`).
 * **Fedora / RHEL / openSUSE**: Download and install `looper-1.0.0-beta.3.x86_64.rpm` (`sudo rpm -i looper-*.rpm`).
 * **Universal AppImage**: Download `looper-1.0.0-beta.3-x86_64.AppImage`, run `chmod +x`, and execute anywhere.

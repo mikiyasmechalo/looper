@@ -86,35 +86,132 @@ class Id3SyltReader {
   static String? readLyricsFromTag(
     Uint8List tag, {
     bool Function(String key)? isLyricsKey,
+  }) => readExtrasFromTag(tag, isLyricsKey: isLyricsKey).lyrics;
+
+  /// Extracts lyrics (`SYLT`, `USLT`, `TXXX`) and iTunes/ID3 compilation flag
+  /// (`TCMP` / `TCP` / `TXXX:COMPILATION`) in a single ID3v2 pass.
+  static ({String? lyrics, bool isCompilation}) readExtrasFromTag(
+    Uint8List tag, {
+    bool Function(String key)? isLyricsKey,
   }) {
     try {
-      final synced = fromTagSynced(tag);
-      if (synced != null && synced.trim().isNotEmpty) return synced;
-
+      String? syltBest;
+      String? syltFallback;
       String? timedText;
       String? plainText;
+      bool isCompilation = false;
       final timePattern = RegExp(r'\[\d{1,3}:\d{2}(?:[:\.]\d{2,3})?\]');
 
       _walkFrames(tag, (id, body) {
-        String? candidate;
+        if (id == 'SYLT' || id == 'SLT') {
+          if (body.length >= 6 && body[4] == _timestampMs) {
+            final contentType = body[5];
+            if (contentType == _contentLyrics ||
+                contentType == _contentOther ||
+                contentType == _contentTranscription) {
+              final lrc = _toLrc(body);
+              if (lrc != null) {
+                if (contentType == _contentLyrics) {
+                  syltBest ??= lrc;
+                } else {
+                  syltFallback ??= lrc;
+                }
+              }
+            }
+          }
+          return false;
+        }
+
+        if (id == 'TCMP' || id == 'TCP') {
+          if (body.length >= 2) {
+            final encoding = body[0];
+            if (encoding <= 3) {
+              final value = _decode(body, 1, body.length, encoding)
+                  .replaceAll('\x00', '')
+                  .trim()
+                  .toLowerCase();
+              if (value == '1' || value == 'true' || value == 'yes') {
+                isCompilation = true;
+              }
+            }
+          }
+          return false;
+        }
+
         if (id == 'USLT' || id == 'ULT') {
-          candidate = _parseUslt(body);
-        } else if (id == 'TXXX' || id == 'TXX') {
-          candidate = _parseTxxx(body, isLyricsKey: isLyricsKey);
+          final candidate = _parseUslt(body);
+          if (candidate != null && candidate.trim().isNotEmpty) {
+            if (timePattern.hasMatch(candidate)) {
+              timedText ??= candidate;
+            } else {
+              plainText ??= candidate;
+            }
+          }
+          return false;
         }
-        if (candidate == null || candidate.trim().isEmpty) return false;
-        if (timePattern.hasMatch(candidate)) {
-          timedText = candidate;
-          return true;
+
+        if (id == 'TXXX' || id == 'TXX') {
+          if (body.length >= 2) {
+            final encoding = body[0];
+            if (encoding <= 3) {
+              final wide = encoding == 1 || encoding == 2;
+              final descEnd = _terminator(body, 1, wide);
+              if (descEnd >= 0) {
+                final desc = _decode(body, 1, descEnd, encoding)
+                    .replaceAll('\x00', '')
+                    .trim()
+                    .toLowerCase();
+                final valueStart = descEnd + (wide ? 2 : 1);
+                if (valueStart < body.length) {
+                  if (desc == 'compilation' || desc == 'itunescompilation') {
+                    final val = _decode(body, valueStart, body.length, encoding)
+                        .replaceAll('\x00', '')
+                        .trim()
+                        .toLowerCase();
+                    if (val == '1' || val == 'true' || val == 'yes') {
+                      isCompilation = true;
+                    }
+                  } else if (_matchesLyricsDesc(desc, isLyricsKey: isLyricsKey)) {
+                    final candidate = _decode(
+                      body,
+                      valueStart,
+                      body.length,
+                      encoding,
+                    ).replaceAll('\x00', '').replaceAll('\r', '').trim();
+                    if (candidate.isNotEmpty) {
+                      if (timePattern.hasMatch(candidate)) {
+                        timedText ??= candidate;
+                      } else {
+                        plainText ??= candidate;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
-        plainText ??= candidate;
         return false;
       });
 
-      return timedText ?? plainText;
+      final lyrics = syltBest ?? syltFallback ?? timedText ?? plainText;
+      return (lyrics: lyrics, isCompilation: isCompilation);
     } catch (_) {
-      return null;
+      return (lyrics: null, isCompilation: false);
     }
+  }
+
+  static bool _matchesLyricsDesc(
+    String desc, {
+    bool Function(String key)? isLyricsKey,
+  }) {
+    if (isLyricsKey != null) return isLyricsKey(desc);
+    return desc == 'lyrics' ||
+        desc == 'unsyncedlyrics' ||
+        desc == 'unsynced lyrics' ||
+        desc == 'syncedlyrics' ||
+        desc == 'synced lyrics' ||
+        desc == 'uslt';
   }
 
   /// Reads raw ID3v2 tag bytes starting at [offset] inside an already opened file.
@@ -206,38 +303,6 @@ class Id3SyltReader {
     final textStart = descEnd + (wide ? 2 : 1);
     if (textStart >= body.length) return null;
     final text = _decode(body, textStart, body.length, encoding)
-        .replaceAll('\x00', '')
-        .replaceAll('\r', '')
-        .trim();
-    return text.isEmpty ? null : text;
-  }
-
-  static String? _parseTxxx(
-    Uint8List body, {
-    bool Function(String key)? isLyricsKey,
-  }) {
-    if (body.length < 2) return null;
-    final encoding = body[0];
-    if (encoding > 3) return null;
-    final wide = encoding == 1 || encoding == 2;
-    final descEnd = _terminator(body, 1, wide);
-    if (descEnd < 0) return null;
-    final desc = _decode(body, 1, descEnd, encoding)
-        .replaceAll('\x00', '')
-        .trim()
-        .toLowerCase();
-    final matches = isLyricsKey != null
-        ? isLyricsKey(desc)
-        : (desc == 'lyrics' ||
-              desc == 'unsyncedlyrics' ||
-              desc == 'unsynced lyrics' ||
-              desc == 'syncedlyrics' ||
-              desc == 'synced lyrics' ||
-              desc == 'uslt');
-    if (!matches) return null;
-    final valueStart = descEnd + (wide ? 2 : 1);
-    if (valueStart >= body.length) return null;
-    final text = _decode(body, valueStart, body.length, encoding)
         .replaceAll('\x00', '')
         .replaceAll('\r', '')
         .trim();
