@@ -24,6 +24,8 @@ class MiniPlayerSettingsState {
   final bool visualizerEnabled;
   final bool alwaysOnTop;
   final bool hideFromTaskbar;
+  final bool showStandardProgressBar;
+  final bool showCornerProgressBar;
 
   const MiniPlayerSettingsState({
     this.padding = 12.0,
@@ -36,6 +38,8 @@ class MiniPlayerSettingsState {
     this.visualizerEnabled = false,
     this.alwaysOnTop = true,
     this.hideFromTaskbar = false,
+    this.showStandardProgressBar = true,
+    this.showCornerProgressBar = false,
   });
 
   MiniPlayerSettingsState copyWith({
@@ -49,6 +53,8 @@ class MiniPlayerSettingsState {
     bool? visualizerEnabled,
     bool? alwaysOnTop,
     bool? hideFromTaskbar,
+    bool? showStandardProgressBar,
+    bool? showCornerProgressBar,
   }) {
     return MiniPlayerSettingsState(
       padding: padding ?? this.padding,
@@ -61,6 +67,10 @@ class MiniPlayerSettingsState {
       visualizerEnabled: visualizerEnabled ?? this.visualizerEnabled,
       alwaysOnTop: alwaysOnTop ?? this.alwaysOnTop,
       hideFromTaskbar: hideFromTaskbar ?? this.hideFromTaskbar,
+      showStandardProgressBar:
+          showStandardProgressBar ?? this.showStandardProgressBar,
+      showCornerProgressBar:
+          showCornerProgressBar ?? this.showCornerProgressBar,
     );
   }
 
@@ -75,6 +85,8 @@ class MiniPlayerSettingsState {
     'visualizerEnabled': visualizerEnabled,
     'alwaysOnTop': alwaysOnTop,
     'hideFromTaskbar': hideFromTaskbar,
+    'showStandardProgressBar': showStandardProgressBar,
+    'showCornerProgressBar': showCornerProgressBar,
   };
 
   factory MiniPlayerSettingsState.fromJson(Map<String, dynamic> json) {
@@ -93,6 +105,10 @@ class MiniPlayerSettingsState {
       visualizerEnabled: json['visualizerEnabled'] as bool? ?? false,
       alwaysOnTop: json['alwaysOnTop'] as bool? ?? true,
       hideFromTaskbar: json['hideFromTaskbar'] as bool? ?? false,
+      showStandardProgressBar:
+          json['showStandardProgressBar'] as bool? ?? true,
+      showCornerProgressBar:
+          json['showCornerProgressBar'] as bool? ?? false,
     );
   }
 }
@@ -145,6 +161,10 @@ class MiniPlayerSettingsNotifier
   Future<void> setAlwaysOnTop(bool val) => _save(state.copyWith(alwaysOnTop: val));
   Future<void> setHideFromTaskbar(bool val) =>
       _save(state.copyWith(hideFromTaskbar: val));
+  Future<void> setShowStandardProgressBar(bool val) =>
+      _save(state.copyWith(showStandardProgressBar: val));
+  Future<void> setShowCornerProgressBar(bool val) =>
+      _save(state.copyWith(showCornerProgressBar: val));
 }
 
 final miniPlayerSettingsProvider =
@@ -176,8 +196,13 @@ class MiniPlayerOverlayService {
   static const Size _miniPlayerSize = Size(300, 420);
   static const Size _cornerWidgetSize = Size(330, 110);
 
+  static double standardHeightForSettings(MiniPlayerSettingsState settings) =>
+      settings.showStandardProgressBar ? 420.0 : 380.0;
+
   Future<void> enterMiniPlayerMode() async {
-    await _enterMode(MiniPlayerMode.miniPlayer, _miniPlayerSize);
+    await ref.read(miniPlayerSettingsProvider.notifier).initialization;
+    final h = standardHeightForSettings(ref.read(miniPlayerSettingsProvider));
+    await _enterMode(MiniPlayerMode.miniPlayer, Size(300, h));
   }
 
   Future<void> enterCornerWidgetMode() async {
@@ -219,8 +244,10 @@ class MiniPlayerOverlayService {
         } catch (_) {}
       }
       await windowManager.setBackgroundColor(const Color(0xFF111111));
-      await windowManager.setAlwaysOnTop(false);
+      await WindowsTaskbarService.setMiniPlayerWindowMode(false);
+      await WindowsTaskbarService.setAlwaysOnTop(false);
       await WindowsTaskbarService.setHideFromTaskbarAndAltTab(false);
+      await windowManager.setResizable(true);
       await windowManager.setMaximizable(true);
       await windowManager.setHasShadow(true);
       await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
@@ -318,10 +345,16 @@ class MiniPlayerOverlayService {
 
   Future<void> resizeMiniPlayer(double height) async {
     await windowManager.setSize(Size(_miniPlayerSize.width, height));
+    if (ref.read(miniPlayerSettingsProvider).alwaysOnTop) {
+      await WindowsTaskbarService.setAlwaysOnTop(true);
+    }
   }
 
   Future<void> resizeCornerWidget(Size size) async {
     await windowManager.setSize(size);
+    if (ref.read(miniPlayerSettingsProvider).alwaysOnTop) {
+      await WindowsTaskbarService.setAlwaysOnTop(true);
+    }
   }
 
   Future<void> _enterMode(MiniPlayerMode mode, Size size) async {
@@ -356,12 +389,14 @@ class MiniPlayerOverlayService {
       );
 
       // 2. Prepare frameless window styling and transparent canvas
-      await windowManager.setAlwaysOnTop(false);
+      await WindowsTaskbarService.setAlwaysOnTop(false);
       await windowManager.setMinimumSize(const Size(0, 0));
       await windowManager.setAsFrameless();
+      await windowManager.setResizable(false);
       await windowManager.setMaximizable(false);
       await windowManager.setHasShadow(false);
       await windowManager.setBackgroundColor(Colors.transparent);
+      await WindowsTaskbarService.setMiniPlayerWindowMode(true);
       if (Platform.isWindows) {
         try {
           await Window.setEffect(effect: WindowEffect.transparent);
@@ -400,7 +435,7 @@ class MiniPlayerOverlayService {
         }
       }
 
-      await windowManager.setAlwaysOnTop(settings.alwaysOnTop);
+      await WindowsTaskbarService.setAlwaysOnTop(settings.alwaysOnTop);
       await WindowsTaskbarService.setHideFromTaskbarAndAltTab(
         settings.hideFromTaskbar,
       );

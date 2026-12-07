@@ -10,6 +10,7 @@ import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/artist_image.dart';
 import 'package:looper_player/ui/widgets/song_options_bottom_sheet.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/core/db_service.dart';
 import 'package:isar/isar.dart';
@@ -1055,13 +1056,19 @@ class _AlbumResultCard extends ConsumerWidget {
           borderRadius: BorderRadius.circular(16),
           onTap: () async {
 
-            final songs = await DbService.isar.songs
-                .filter()
-                .albumEqualTo(album.name)
-                .findAll();
+            final songs = await AlbumKeyUtils.querySongsForAlbum(
+              DbService.isar,
+              albumName: album.name,
+              albumArtist: album.artist,
+            );
+            final displayArtist = AlbumKeyUtils.resolveAlbumDisplayArtist(
+              songs,
+              album.artist,
+            );
             ref.read(appNavigationProvider.notifier).showCollection(
                   title: album.name,
-                  subtitle: album.artist ?? l10n.unknownArtist,
+                  subtitle: displayArtist ?? l10n.unknownArtist,
+                  artist: displayArtist,
                   songs: songs,
                   art: album.artPath,
                   highlightItem: NavItem.albums,
@@ -1282,13 +1289,19 @@ class _TopAlbumResultCard extends ConsumerWidget {
         hoverColor: Colors.white.withValues(alpha: 0.08),
         onTap: () async {
 
-          final songs = await DbService.isar.songs
-              .filter()
-              .albumEqualTo(album.name)
-              .findAll();
+          final songs = await AlbumKeyUtils.querySongsForAlbum(
+            DbService.isar,
+            albumName: album.name,
+            albumArtist: album.artist,
+          );
+          final displayArtist = AlbumKeyUtils.resolveAlbumDisplayArtist(
+            songs,
+            album.artist,
+          );
           ref.read(appNavigationProvider.notifier).showCollection(
                 title: album.name,
-                subtitle: album.artist ?? l10n.unknownArtist,
+                subtitle: displayArtist ?? l10n.unknownArtist,
+                artist: displayArtist,
                 songs: songs,
                 art: album.artPath,
                 highlightItem: NavItem.albums,

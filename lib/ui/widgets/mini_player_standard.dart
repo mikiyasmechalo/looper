@@ -3,7 +3,6 @@ import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -13,15 +12,17 @@ import 'package:looper_player/core/system_tray_service.dart';
 import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/app_icons.dart';
 import 'package:looper_player/core/providers.dart';
+import 'package:looper_player/core/ui_utils.dart';
 import 'package:looper_player/core/window_state_service.dart';
 import 'package:looper_player/core/windows_taskbar_service.dart';
-import 'package:looper_player/features/playback/presentation/audio_level_provider.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_notifier.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_view.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
+import 'package:looper_player/ui/widgets/consolidated_visualizer.dart';
 import 'package:looper_player/ui/widgets/mini_player_lyric_line.dart';
+import 'package:looper_player/ui/widgets/mini_player_lyrics_menu.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
 import 'package:looper_player/ui/widgets/premium_progress_bar.dart';
@@ -41,6 +42,7 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
   bool _lyricsEnabled = false;
   bool _showQueue = false;
   bool _showSnapOverlay = false;
+  bool _showLyricsMenu = false;
   bool _visualizerEnabled = false;
   bool _showVolumeHud = false;
   Timer? _volumeHudTimer;
@@ -96,10 +98,11 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
   @override
   void onWindowBlur() {
     if (!mounted) return;
-    if (_showSnapOverlay || _showQueue) {
+    if (_showSnapOverlay || _showLyricsMenu || _showQueue) {
       if (!mounted) return;
       setState(() {
         _showSnapOverlay = false;
+        _showLyricsMenu = false;
         _showQueue = false;
       });
     }
@@ -172,18 +175,25 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
   }
 
   Future<void> _snapTo(Alignment alignment) async {
-    final padding = ref.read(miniPlayerSettingsProvider).padding;
+    final settings = ref.read(miniPlayerSettingsProvider);
+    final padding = settings.padding;
     final targetPos = await ref
         .read(miniPlayerOverlayServiceProvider)
         .calculateSnapPosition(
           alignment: alignment,
-          windowSize: const Size(300, 420),
+          windowSize: Size(
+            300,
+            MiniPlayerOverlayService.standardHeightForSettings(settings),
+          ),
           padding: padding,
         );
     await windowManager.setPosition(targetPos);
     await ref
         .read(miniPlayerSettingsProvider.notifier)
         .setMiniPlayerPosition(targetPos.dx, targetPos.dy);
+    if (ref.read(miniPlayerSettingsProvider).alwaysOnTop) {
+      await WindowsTaskbarService.setAlwaysOnTop(true);
+    }
     setState(() => _showSnapOverlay = false);
   }
 
@@ -208,7 +218,13 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
             children: [
               _WindowBtn(
                 icon: LucideIcons.minus,
-                onTap: windowManager.minimize,
+                onTap: () {
+                  if (ref.read(miniPlayerSettingsProvider).hideFromTaskbar) {
+                    SystemTrayService.instance.minimizeToTray();
+                  } else {
+                    windowManager.minimize();
+                  }
+                },
                 tooltip: 'Minimize',
               ),
               _WindowBtn(
@@ -237,6 +253,7 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
   Widget _buildSnapOverlay() {
     final settings = ref.watch(miniPlayerSettingsProvider);
     final padding = settings.padding;
+    final showProgressBar = settings.showStandardProgressBar;
     final expressiveSlider = settings.expressiveSlider;
     final alwaysOnTop = settings.alwaysOnTop;
     final hideFromTaskbar = settings.hideFromTaskbar;
@@ -244,233 +261,246 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
 
     const padPresets = [0.0, 4.0, 8.0, 12.0, 18.0, 24.0, 36.0, 48.0];
 
-    return Positioned.fill(
-      child: GestureDetector(
-        onTap: () => setState(() => _showSnapOverlay = false),
-        behavior: HitTestBehavior.translucent,
-        child: Stack(
+    Widget buildSwitchRow(
+      String label,
+      bool value,
+      ValueChanged<bool> onChanged,
+    ) {
+      return SizedBox(
+        height: 31,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Center(
-              child: GestureDetector(
-                onTap: () {}, // block taps from dismissing
-                child: Container(
-                  width: 250,
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 14,
-                    horizontal: 18,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF18181B).withValues(alpha: 0.96),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: Colors.white10),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.5),
-                        blurRadius: 16,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Snap to Corner',
-                        style: AppFonts.jostStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          _SnapBtn(
-                            icon: LucideIcons.arrowUpLeft,
-                            onTap: () => _snapTo(Alignment.topLeft),
-                          ),
-                          _SnapBtn(
-                            icon: LucideIcons.arrowUpRight,
-                            onTap: () => _snapTo(Alignment.topRight),
-                          ),
-                          _SnapBtn(
-                            icon: LucideIcons.arrowDownLeft,
-                            onTap: () => _snapTo(Alignment.bottomLeft),
-                          ),
-                          _SnapBtn(
-                            icon: LucideIcons.arrowDownRight,
-                            onTap: () => _snapTo(Alignment.bottomRight),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Always on Top',
-                            style: AppFonts.jostStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
-                          ),
-                          Transform.scale(
-                            scale: 0.72,
-                            alignment: Alignment.centerRight,
-                            child: Switch(
-                              value: alwaysOnTop,
-                              activeColor: accent,
-                              onChanged: (val) {
-                                ref
-                                    .read(miniPlayerSettingsProvider.notifier)
-                                    .setAlwaysOnTop(val);
-                                windowManager.setAlwaysOnTop(val);
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Hide from Alt+Tab',
-                            style: AppFonts.jostStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
-                          ),
-                          Transform.scale(
-                            scale: 0.72,
-                            alignment: Alignment.centerRight,
-                            child: Switch(
-                              value: hideFromTaskbar,
-                              activeColor: accent,
-                              onChanged: (val) {
-                                ref
-                                    .read(miniPlayerSettingsProvider.notifier)
-                                    .setHideFromTaskbar(val);
-                                WindowsTaskbarService.setHideFromTaskbarAndAltTab(
-                                  val,
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Expressive Slider',
-                            style: AppFonts.jostStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
-                          ),
-                          Transform.scale(
-                            scale: 0.72,
-                            alignment: Alignment.centerRight,
-                            child: Switch(
-                              value: expressiveSlider,
-                              activeColor: accent,
-                              onChanged: (val) => ref
-                                  .read(miniPlayerSettingsProvider.notifier)
-                                  .setExpressiveSlider(val),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Visualizer',
-                            style: AppFonts.jostStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
-                          ),
-                          Transform.scale(
-                            scale: 0.72,
-                            alignment: Alignment.centerRight,
-                            child: Switch(
-                              value: _visualizerEnabled,
-                              activeColor: accent,
-                              onChanged: (val) => _toggleVisualizer(),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Corner Padding',
-                            style: AppFonts.jostStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
-                          ),
-                          Text(
-                            '${padding.toInt()}px',
-                            style: TextStyle(
-                              color: accent,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 4,
-                        runSpacing: 4,
-                        children: padPresets.map((p) {
-                          final isSelected = (padding - p).abs() < 0.5;
-                          return GestureDetector(
-                            onTap: () => ref
-                                .read(miniPlayerSettingsProvider.notifier)
-                                .setPadding(p),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? accent.withValues(alpha: 0.25)
-                                    : Colors.white.withValues(alpha: 0.08),
-                                borderRadius: BorderRadius.circular(5),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? accent.withValues(alpha: 0.6)
-                                      : Colors.white12,
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Text(
-                                '${p.toInt()}',
-                                style: TextStyle(
-                                  color: isSelected ? accent : Colors.white70,
-                                  fontSize: 10,
-                                  fontWeight: isSelected
-                                      ? FontWeight.bold
-                                      : FontWeight.normal,
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                  ),
-                ),
+            Text(
+              label,
+              style: AppFonts.jostStyle(
+                color: Colors.white70,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            Transform.scale(
+              scale: 0.72,
+              alignment: Alignment.centerRight,
+              child: Switch(
+                value: value,
+                activeColor: accent,
+                onChanged: onChanged,
               ),
             ),
           ],
+        ),
+      );
+    }
+
+    return Positioned.fill(
+      child: GestureDetector(
+        onTap: () => setState(() => _showSnapOverlay = false),
+        behavior: HitTestBehavior.opaque,
+        child: ColoredBox(
+          color: Colors.transparent,
+          child: Stack(
+            children: [
+              Center(
+                child: GestureDetector(
+                  onTap: () {}, // block left-taps from dismissing menu
+                  child: Container(
+                    width: 262,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 13,
+                      horizontal: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF18181B).withValues(alpha: 0.96),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.white10),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.5),
+                          blurRadius: 16,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              'Snap to Corner',
+                              style: AppFonts.jostStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            if (_lyricsEnabled) ...[
+                              const Spacer(),
+                              GestureDetector(
+                                onTap: () => setState(() {
+                                  _showSnapOverlay = false;
+                                  _showLyricsMenu = true;
+                                }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: Colors.white12),
+                                  ),
+                                  child: const Text(
+                                    'Lyrics',
+                                    style: TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            _SnapBtn(
+                              icon: LucideIcons.arrowUpLeft,
+                              onTap: () => _snapTo(Alignment.topLeft),
+                            ),
+                            _SnapBtn(
+                              icon: LucideIcons.arrowUpRight,
+                              onTap: () => _snapTo(Alignment.topRight),
+                            ),
+                            _SnapBtn(
+                              icon: LucideIcons.arrowDownLeft,
+                              onTap: () => _snapTo(Alignment.bottomLeft),
+                            ),
+                            _SnapBtn(
+                              icon: LucideIcons.arrowDownRight,
+                              onTap: () => _snapTo(Alignment.bottomRight),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        buildSwitchRow('Always on Top', alwaysOnTop, (val) {
+                          ref
+                              .read(miniPlayerSettingsProvider.notifier)
+                              .setAlwaysOnTop(val);
+                          WindowsTaskbarService.setAlwaysOnTop(val);
+                        }),
+                        buildSwitchRow('Hide from Alt+Tab', hideFromTaskbar, (
+                          val,
+                        ) {
+                          ref
+                              .read(miniPlayerSettingsProvider.notifier)
+                              .setHideFromTaskbar(val);
+                          WindowsTaskbarService.setHideFromTaskbarAndAltTab(
+                            val,
+                          );
+                        }),
+                        buildSwitchRow(
+                          'Progress Bar',
+                          showProgressBar,
+                          (val) => ref
+                              .read(miniPlayerSettingsProvider.notifier)
+                              .setShowStandardProgressBar(val),
+                        ),
+                        if (showProgressBar)
+                          buildSwitchRow(
+                            'Expressive Slider',
+                            expressiveSlider,
+                            (val) => ref
+                                .read(miniPlayerSettingsProvider.notifier)
+                                .setExpressiveSlider(val),
+                          ),
+                        buildSwitchRow(
+                          'Visualizer',
+                          _visualizerEnabled,
+                          (_) => _toggleVisualizer(),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Corner Padding',
+                              style: AppFonts.jostStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            Text(
+                              '${padding.toInt()}px',
+                              style: TextStyle(
+                                color: accent,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            for (final (idx, p) in padPresets.indexed) ...[
+                              if (idx > 0) const SizedBox(width: 4),
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () => ref
+                                      .read(miniPlayerSettingsProvider.notifier)
+                                      .setPadding(p),
+                                  child: Container(
+                                    height: 22,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: (padding - p).abs() < 0.5
+                                          ? accent.withValues(alpha: 0.25)
+                                          : Colors.white.withValues(
+                                              alpha: 0.08,
+                                            ),
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(
+                                        color: (padding - p).abs() < 0.5
+                                            ? accent.withValues(alpha: 0.6)
+                                            : Colors.white12,
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '${p.toInt()}',
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: TextStyle(
+                                        color: (padding - p).abs() < 0.5
+                                            ? accent
+                                            : Colors.white70,
+                                        fontSize: 10,
+                                        fontWeight: (padding - p).abs() < 0.5
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -490,9 +520,25 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
       },
     );
 
+    ref.listen<bool>(
+      miniPlayerSettingsProvider.select((s) => s.showStandardProgressBar),
+      (prev, next) {
+        if (prev != null && prev != next && mounted) {
+          ref
+              .read(miniPlayerOverlayServiceProvider)
+              .resizeMiniPlayer(next ? 420.0 : 380.0);
+        }
+      },
+    );
+
     final song = ref.watch(playbackProvider.select((s) => s.currentSong));
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
+    final showProgressBar = ref.watch(
+      miniPlayerSettingsProvider.select((s) => s.showStandardProgressBar),
+    );
+    final double playerHeight = showProgressBar ? 420.0 : 380.0;
+    final double controlsHeight = showProgressBar ? 120.0 : 80.0;
 
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
@@ -514,17 +560,28 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
           child: MouseRegion(
             onEnter: (_) => _onHover(true),
             onExit: (_) => _onHover(false),
-            child: GestureDetector(
-              onSecondaryTapDown: (_) {
-                setState(() => _showSnapOverlay = !_showSnapOverlay);
-              },
+            child: Listener(
               behavior: HitTestBehavior.translucent,
+              onPointerDown: (event) {
+                if ((event.buttons & kSecondaryMouseButton) != 0) {
+                  setState(() {
+                    if (_showSnapOverlay || _showLyricsMenu) {
+                      _showSnapOverlay = false;
+                      _showLyricsMenu = false;
+                    } else if (_lyricsEnabled && !_showQueue) {
+                      _showLyricsMenu = true;
+                    } else {
+                      _showSnapOverlay = true;
+                    }
+                  });
+                }
+              },
               child: Center(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
                     width: 300,
-                    height: 420,
+                    height: playerHeight,
                     decoration: const BoxDecoration(
                       color: Color(0xFF0A0A0A),
                     ),
@@ -603,7 +660,7 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
 
                       // Layer 3: Volume Button in Bottom-Right Corner of Album Art (shown on hover)
                       Positioned(
-                        bottom: 128,
+                        bottom: controlsHeight + 8,
                         right: 8,
                         child: AnimatedOpacity(
                           opacity: _isHoveringControls ? 1.0 : 0.0,
@@ -629,13 +686,20 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
                         bottom: 0,
                         left: 0,
                         right: 0,
-                        height: 120,
+                        height: controlsHeight,
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
                             // Layer 0: real-spectrum visualizer, fills the whole controls area
                             if (_visualizerEnabled)
-                              _VisualizerWidget(
+                              ConsolidatedVisualizer(
+                                barCount: 32,
+                                horizontalPadding: 12.0,
+                                maxHeightFraction: showProgressBar ? 0.72 : 0.88,
+                                opacity: 0.92,
+                                fadeOutDuration: const Duration(
+                                  milliseconds: 700,
+                                ),
                                 isPlaying: isPlaying,
                                 accent: accent,
                               ),
@@ -665,8 +729,14 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.end,
                                 children: [
-                                  _ProgressBar(accent: accent),
-                                  const SizedBox(height: 2),
+                                  if (ref.watch(
+                                    miniPlayerSettingsProvider.select(
+                                      (s) => s.showStandardProgressBar,
+                                    ),
+                                  )) ...[
+                                    _ProgressBar(accent: accent),
+                                    const SizedBox(height: 2),
+                                  ],
                                   SizedBox(
                                     height: 60,
                                     child: Stack(
@@ -875,6 +945,37 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
 
                       // Snap Menu Overlay
                       if (_showSnapOverlay) _buildSnapOverlay(),
+
+                      // Lyrics Options Overlay
+                      if (_showLyricsMenu)
+                        Positioned.fill(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _showLyricsMenu = false),
+                            behavior: HitTestBehavior.opaque,
+                            child: ColoredBox(
+                              color: Colors.transparent,
+                              child: Center(
+                                child: MiniPlayerLyricsMenu(
+                                  song: song,
+                                  onClose: () =>
+                                      setState(() => _showLyricsMenu = false),
+                                  onOpenWindowOptions: () => setState(() {
+                                    _showLyricsMenu = false;
+                                    _showSnapOverlay = true;
+                                  }),
+                                  onScrollHoverChanged: (hovering) {
+                                    if (_isHoveringScrollableList != hovering) {
+                                      setState(
+                                        () => _isHoveringScrollableList =
+                                            hovering,
+                                      );
+                                    }
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -940,6 +1041,7 @@ class _PlaybackControls extends ConsumerWidget {
           useBlur: true,
           forceNoBlur: true,
           useExpanded: false,
+          backgroundColor: const Color(0x9E0E0E12),
           onTap: () => ref.read(playbackProvider.notifier).skipPrevious(),
           child: SvgPicture.asset(
             AppIcons.prev,
@@ -959,7 +1061,9 @@ class _PlaybackControls extends ConsumerWidget {
           forceNoBlur: true,
           animate: true,
           useExpanded: false,
-          backgroundColor: isPlaying ? null : colorScheme.primary,
+          backgroundColor: isPlaying
+              ? const Color(0x9E0E0E12)
+              : colorScheme.primary,
           onTap: () => ref.read(playbackProvider.notifier).togglePlay(),
           child: AnimatedScale(
             scale: 1.0,
@@ -999,6 +1103,7 @@ class _PlaybackControls extends ConsumerWidget {
           useBlur: true,
           forceNoBlur: true,
           useExpanded: false,
+          backgroundColor: const Color(0x9E0E0E12),
           onTap: () => ref.read(playbackProvider.notifier).skipNext(),
           child: SvgPicture.asset(
             AppIcons.next,
@@ -1064,12 +1169,7 @@ class _ProgressBar extends ConsumerWidget {
         .watch(miniPlayerSettingsProvider)
         .expressiveSlider;
 
-    String fmt(int ms) {
-      final s = ms ~/ 1000;
-      final m = s ~/ 60;
-      final r = s % 60;
-      return '$m:${r.toString().padLeft(2, '0')}';
-    }
+    String fmt(int ms) => UiUtils.formatDurationMs(ms < 0 ? 0 : ms);
 
     void handleSeek(TapDownDetails details, double maxWidth) {
       if (total <= 0) return;
@@ -1189,22 +1289,40 @@ class _UtilBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bgColor = isActive
+        ? Color.alphaBlend(
+            accent.withValues(alpha: 0.22),
+            const Color(0x9E0E0E12),
+          )
+        : const Color(0x9E0E0E12);
+    final borderColor = isActive
+        ? accent.withValues(alpha: 0.72)
+        : Colors.white.withValues(alpha: 0.08);
+
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 34,
         height: 34,
         decoration: BoxDecoration(
-          color: isActive
-              ? accent.withValues(alpha: 0.2)
-              : Colors.white.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(8),
+          color: bgColor,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: borderColor, width: 1.0),
+          boxShadow: [
+            BoxShadow(
+              color: (isActive ? accent : Colors.black).withValues(
+                alpha: isActive ? 0.18 : 0.25,
+              ),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
         child: Center(
           child: Icon(
             icon,
             size: 14,
-            color: isActive ? accent : Colors.white60,
+            color: isActive ? Colors.white : Colors.white70,
           ),
         ),
       ),
@@ -1224,15 +1342,8 @@ class _LyricsOverlayState extends ConsumerState<_LyricsOverlay> {
   final Map<int, GlobalKey> _lineKeys = {};
   int _lastActiveIndex = -1;
   int _activeIndex = -1;
+  bool _needsInitialSync = true;
   Timer? _scrollTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToActive(animate: false, force: true);
-    });
-  }
 
   @override
   void dispose() {
@@ -1241,45 +1352,17 @@ class _LyricsOverlayState extends ConsumerState<_LyricsOverlay> {
     super.dispose();
   }
 
-  void _scrollToActive({bool animate = true, bool force = false}) {
-    if (!mounted || _activeIndex < 0) return;
-    final index = _activeIndex;
-    final ctx = _lineKeys[index]?.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: animate ? const Duration(milliseconds: 400) : Duration.zero,
-        curve: Curves.easeOutCubic,
-        alignment: 0.38,
-      );
-      return;
-    }
-
-    if (_scrollController.hasClients) {
-      final pos = _scrollController.position;
-      final estimatedOffset = (index * 42.0).clamp(
-        pos.minScrollExtent,
-        pos.maxScrollExtent,
-      );
-      _scrollController.jumpTo(estimatedOffset);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final targetCtx = _lineKeys[index]?.currentContext;
-        if (targetCtx != null) {
-          Scrollable.ensureVisible(
-            targetCtx,
-            duration: animate
-                ? const Duration(milliseconds: 350)
-                : Duration.zero,
-            curve: Curves.easeOutCubic,
-            alignment: 0.38,
-          );
-        }
-      });
-    }
+  void _scrollToActive({bool animate = true}) {
+    scrollMiniPlayerLyricToActive(
+      scrollController: _scrollController,
+      lineKeys: _lineKeys,
+      targetIndex: _activeIndex,
+      animate: animate,
+      isMounted: () => mounted,
+    );
   }
 
-  void _scheduleScrollToActive(int index) {
+  void _scheduleScrollToActive() {
     _scrollTimer?.cancel();
     _scrollTimer = Timer(const Duration(milliseconds: 60), () {
       if (!mounted) return;
@@ -1295,6 +1378,11 @@ class _LyricsOverlayState extends ConsumerState<_LyricsOverlay> {
     if (!identical(lyricsState.parsedLines, _lastParsedLines)) {
       _lastParsedLines = lyricsState.parsedLines;
       _lineKeys.clear();
+      _needsInitialSync = true;
+      _lastActiveIndex = -1;
+    }
+    if (lyricsState.isLoading) {
+      _needsInitialSync = true;
     }
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
     final posMs = ref.watch(
@@ -1324,9 +1412,16 @@ class _LyricsOverlayState extends ConsumerState<_LyricsOverlay> {
     if (idx == -1) idx = 0;
 
     _activeIndex = idx;
-    if (idx != _lastActiveIndex) {
+    if (_needsInitialSync) {
+      _needsInitialSync = false;
       _lastActiveIndex = idx;
-      _scheduleScrollToActive(idx);
+      _scrollTimer?.cancel();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _scrollToActive(animate: false);
+      });
+    } else if (idx != _lastActiveIndex) {
+      _lastActiveIndex = idx;
+      _scheduleScrollToActive();
     }
 
     final settings = ref.watch(settingsProvider);
@@ -2123,259 +2218,4 @@ class _AlbumArtVolumeControlState
     final clamped = (1.0 - (localDy / totalHeight)).clamp(0.0, 1.0);
     ref.read(playbackProvider.notifier).setVolume(clamped);
   }
-}
-
-// ─── Visualizer ───────────────────────────────────────────────────────────────
-
-class _VisualizerWidget extends ConsumerStatefulWidget {
-  final bool isPlaying;
-  final Color accent;
-
-  const _VisualizerWidget({required this.isPlaying, required this.accent});
-
-  @override
-  ConsumerState<_VisualizerWidget> createState() => _VisualizerWidgetState();
-}
-
-class _VisualizerWidgetState extends ConsumerState<_VisualizerWidget>
-    with SingleTickerProviderStateMixin {
-  static const int _barCount = 32;
-
-  // Smoothed per-bar heights (0..1) — persisted across frames
-  final List<double> _smoothed = List.filled(_barCount, 0.0);
-
-  static const double _attack = 0.40;
-  static const double _release = 0.07;
-
-  late Ticker _ticker;
-  // Total elapsed time drives the fallback sine animation
-  Duration _elapsed = Duration.zero;
-  Duration _lastTickTime = Duration.zero;
-
-  // Pre-baked per-bar sine params for organic fallback
-  static final List<double> _sinePhase = List.generate(
-    _barCount,
-    (i) => (i / _barCount) * 2 * pi + (i % 3) * 1.1,
-  );
-  static final List<double> _sineFreq = List.generate(
-    _barCount,
-    (i) => 1.0 + (i % 5) * 0.3,
-  );
-
-  // Spectral-tilt compensation: bass naturally dominates FFT energy.
-  // This power curve reduces low bars and lifts highs — smooth, not equal.
-  // ~0.55 at bar 0 (sub-bass), ~0.90 at midpoint, ~1.25 at bar 31 (treble).
-  static final List<double> _freqGain = List.generate(_barCount, (i) {
-    final norm = i / (_barCount - 1); // 0..1
-    return (0.55 + 0.72 * pow(norm, 0.55)).clamp(0.3, 1.3);
-  });
-
-  static final List<double> _norm = List.generate(
-    _barCount,
-    (i) {
-      final center = (_barCount - 1) / 2.0;
-      return (i - center).abs() / center;
-    },
-  );
-  static final List<double> _audioFreqScale = List.generate(
-    _barCount,
-    (i) => pow(_norm[i], 0.85).toDouble(),
-  );
-  static final List<double> _bellShape = List.generate(
-    _barCount,
-    (i) => (1.0 - 0.20 * pow(_norm[i], 1.4)).clamp(0.4, 1.0),
-  );
-  static final List<double> _trebleBoost = List.generate(
-    _barCount,
-    (i) => (0.75 + 0.60 * pow(_norm[i], 0.6)).clamp(0.5, 1.35),
-  );
-  static final List<double> _fallbackScale = List.generate(
-    _barCount,
-    (i) => (1.0 - _norm[i] * 0.45),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = createTicker(_onTick);
-    if (widget.isPlaying) {
-      _ticker.start();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _VisualizerWidget oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isPlaying != oldWidget.isPlaying) {
-      if (widget.isPlaying) {
-        if (!_ticker.isActive) _ticker.start();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    super.dispose();
-  }
-
-  void _onTick(Duration elapsed) {
-    if (!mounted) return;
-    if (ref.read(isWindowMinimizedProvider)) {
-      if (_ticker.isActive) _ticker.stop();
-      _lastTickTime = Duration.zero;
-      return;
-    }
-    if (_lastTickTime != Duration.zero && (elapsed - _lastTickTime).inMilliseconds < 33) {
-      return;
-    }
-    _lastTickTime = elapsed;
-    _elapsed = elapsed;
-
-    final raw = ref.read(spectrumProvider);
-    final hasFftData = raw.isNotEmpty && raw.any((v) => v > 0.01);
-    final t = elapsed.inMicroseconds / 1000000.0; // seconds
-
-    bool changed = false;
-    for (int i = 0; i < _barCount; i++) {
-      double target;
-      if (!widget.isPlaying) {
-        target = 0.0;
-      } else if (hasFftData) {
-        final rawPos = _audioFreqScale[i] * (raw.length - 1);
-        final idx0 = rawPos.floor().clamp(0, raw.length - 1);
-        final idx1 = rawPos.ceil().clamp(0, raw.length - 1);
-        final frac = rawPos - idx0;
-        final interpolated = raw[idx0] * (1.0 - frac) + raw[idx1] * frac;
-
-        final startIdx = idx0;
-        final endIdx = (rawPos + raw.length / _barCount).ceil().clamp(startIdx + 1, raw.length);
-        double rangePeak = 0;
-        for (int j = startIdx; j < endIdx; j++) {
-          if (raw[j] > rangePeak) rangePeak = raw[j];
-        }
-
-        final peak = max(interpolated, rangePeak);
-        target = (peak * _trebleBoost[i] * _bellShape[i]).clamp(0.0, 1.0);
-      } else {
-        final v =
-            (sin(t * _sineFreq[i] * 2.5 + _sinePhase[i]) * 0.4 +
-                    sin(t * _sineFreq[i] * 1.3 + _sinePhase[i] * 0.7) * 0.3) *
-                0.5 +
-            0.5;
-        target = (v * _fallbackScale[i]).clamp(0.1, 1.0);
-      }
-
-      // Micro-jitter for sustained notes: when target ≈ smoothed (bar is
-      // "stuck" on a held note), add a small breathing wobble so it never
-      // looks frozen. Magnitude ±3%, rate 2–4 Hz, distinct phase per bar.
-      if (widget.isPlaying && target > 0.05) {
-        final diff = (target - _smoothed[i]).abs();
-        if (diff < 0.035) {
-          final jitter = sin(t * (2.2 + _sineFreq[i] * 0.6) + _sinePhase[i] * 1.3) * 0.030;
-          target = (target + jitter).clamp(0.0, 1.0);
-        }
-      }
-
-      final alpha = target > _smoothed[i] ? _attack : _release;
-      final next = _smoothed[i] + (target - _smoothed[i]) * alpha;
-      if ((next - _smoothed[i]).abs() > 0.0005) {
-        _smoothed[i] = next;
-        changed = true;
-      }
-    }
-
-    if (!widget.isPlaying) {
-      final allSettled = _smoothed.every((v) => v < 0.005);
-      if (allSettled) {
-        _smoothed.fillRange(0, _barCount, 0.0);
-        if (changed) setState(() {});
-        if (_ticker.isActive) _ticker.stop();
-        return;
-      }
-    }
-
-    if (changed) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.listen<bool>(isWindowMinimizedProvider, (prev, isMinimized) {
-      if (isMinimized) {
-        if (_ticker.isActive) _ticker.stop();
-        _lastTickTime = Duration.zero;
-      } else if (widget.isPlaying) {
-        if (!_ticker.isActive) _ticker.start();
-      }
-    });
-
-    // Keep spectrumProvider active while visible without rebuilding widget on every FFT frame
-    ref.listen<List<double>>(spectrumProvider, (previous, next) {});
-
-    return AnimatedOpacity(
-      opacity: widget.isPlaying ? 1.0 : 0.0,
-      duration: const Duration(milliseconds: 700),
-      curve: Curves.easeInOut,
-      child: CustomPaint(
-        painter: _VisualizerPainter(
-          heights: _smoothed.toList(growable: false),
-          accent: widget.accent,
-        ),
-        size: Size.infinite,
-      ),
-    );
-  }
-}
-
-class _VisualizerPainter extends CustomPainter {
-  final List<double> heights;
-  final Color accent;
-
-  const _VisualizerPainter({required this.heights, required this.accent});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final count = heights.length;
-    if (count == 0) return;
-
-    // Bar geometry — leave a little horizontal padding
-    const hPad = 12.0;
-    final totalBarW = size.width - hPad * 2;
-    final barW = totalBarW / (count * 1.55);
-    final gap = barW * 0.55;
-    final slotW = barW + gap;
-
-    // Center the bar field
-    final fieldW = slotW * count - gap;
-    final startX = (size.width - fieldW) / 2;
-
-    final maxH = size.height * 0.60;
-    final minH = 4.0;
-
-    final shader = LinearGradient(
-      begin: Alignment.bottomCenter,
-      end: Alignment.topCenter,
-      colors: [accent.withValues(alpha: 1.0), accent.withValues(alpha: 0.95)],
-      stops: const [0.0, 1.0],
-    ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-    final barPaint = Paint()..shader = shader;
-    const cornerRadius = Radius.circular(3);
-
-    for (int i = 0; i < count; i++) {
-      final h = (minH + (maxH - minH) * heights[i]).clamp(minH, maxH);
-      final x = startX + i * slotW;
-      final top = size.height - h;
-
-      final rect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(x, top, barW, h),
-        cornerRadius,
-      );
-
-      canvas.drawRRect(rect, barPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_VisualizerPainter old) =>
-      old.heights != heights || old.accent != accent;
-}
+}

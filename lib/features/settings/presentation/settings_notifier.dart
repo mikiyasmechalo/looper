@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -420,7 +421,11 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       _persistedSettings = defaultSettings;
     }
 
-    int density = 2;
+    int density = 1;
+    int visualizerEngine = 0;
+    int visualizerRenderStyle = 0;
+    bool visualizerFullSpectrum = false;
+    bool visualizerUseGradientPalette = true;
     try {
       final dir = await getApplicationSupportDirectory();
       final file = File('${dir.path}/visualizer_density.txt');
@@ -431,9 +436,25 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
           density = parsed;
         }
       }
+      final vizFile = File('${dir.path}/visualizer_settings.json');
+      if (await vizFile.exists()) {
+        final raw = jsonDecode(await vizFile.readAsString());
+        if (raw is Map<String, dynamic>) {
+          visualizerEngine = ((raw['engine'] as int?) ?? 0).clamp(0, 1);
+          visualizerRenderStyle = ((raw['style'] as int?) ?? 0).clamp(0, 2);
+          visualizerFullSpectrum = raw['fullSpectrum'] as bool? ?? false;
+          visualizerUseGradientPalette =
+              raw['useGradientPalette'] as bool? ?? true;
+        }
+      }
     } catch (_) {}
 
-    _persistedSettings.fullscreenVisualizerDensity = density;
+    _persistedSettings
+      ..fullscreenVisualizerDensity = density
+      ..visualizerEngine = visualizerEngine
+      ..visualizerRenderStyle = visualizerRenderStyle
+      ..visualizerFullSpectrum = visualizerFullSpectrum
+      ..visualizerUseGradientPalette = visualizerUseGradientPalette;
     state = _clone(_persistedSettings);
 
     BatteryService.instance.initialize().then((info) {
@@ -569,6 +590,10 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       ..uniformLyricsFontSize = s.uniformLyricsFontSize
       ..fullscreenVisualizerEnabled = s.fullscreenVisualizerEnabled
       ..fullscreenVisualizerDensity = s.fullscreenVisualizerDensity
+      ..visualizerEngine = s.visualizerEngine.clamp(0, 1)
+      ..visualizerRenderStyle = s.visualizerRenderStyle.clamp(0, 2)
+      ..visualizerFullSpectrum = s.visualizerFullSpectrum
+      ..visualizerUseGradientPalette = s.visualizerUseGradientPalette
       ..showFullscreenABLooper = s.showFullscreenABLooper
       ..showFullscreenSleepTimer = s.showFullscreenSleepTimer
       ..disableFullscreenBreathingEffect = s.disableFullscreenBreathingEffect
@@ -667,6 +692,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       ..artistGridColumns = s.artistGridColumns
       ..songViewStyleIndex = s.songViewStyleIndex
       ..showTrayOnlyWhenMinimized = s.showTrayOnlyWhenMinimized
+      ..showTrayMenuOnHover = s.showTrayMenuOnHover
       ..showSidebarNowPlaying = s.showSidebarNowPlaying
       ..showSidebarSongs = s.showSidebarSongs
       ..showSidebarAlbums = s.showSidebarAlbums
@@ -709,6 +735,11 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
   Future<void> updateShowTrayOnlyWhenMinimized(bool value) async {
     final newState = _clone(state)..showTrayOnlyWhenMinimized = value;
+    await _save(newState);
+  }
+
+  Future<void> updateShowTrayMenuOnHover(bool value) async {
+    final newState = _clone(state)..showTrayMenuOnHover = value;
     await _save(newState);
   }
 
@@ -1018,6 +1049,45 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       LoggerHelper.write('Failed to persist visualizer density: $e');
     }
   }
+
+  Future<void> _saveVisualizerPrefs(AppSettings newState) async {
+    state = newState;
+    _persistedSettings
+      ..visualizerEngine = newState.visualizerEngine
+      ..visualizerRenderStyle = newState.visualizerRenderStyle
+      ..visualizerFullSpectrum = newState.visualizerFullSpectrum
+      ..visualizerUseGradientPalette = newState.visualizerUseGradientPalette;
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final file = File('${dir.path}/visualizer_settings.json');
+      await file.writeAsString(
+        jsonEncode({
+          'engine': newState.visualizerEngine,
+          'style': newState.visualizerRenderStyle,
+          'fullSpectrum': newState.visualizerFullSpectrum,
+          'useGradientPalette': newState.visualizerUseGradientPalette,
+        }),
+      );
+    } catch (e) {
+      LoggerHelper.write('Failed to persist visualizer settings: $e');
+    }
+  }
+
+  Future<void> updateVisualizerEngine(int value) => _saveVisualizerPrefs(
+    _clone(state)..visualizerEngine = value.clamp(0, 1),
+  );
+
+  Future<void> updateVisualizerRenderStyle(int value) => _saveVisualizerPrefs(
+    _clone(state)..visualizerRenderStyle = value.clamp(0, 2),
+  );
+
+  Future<void> updateVisualizerFullSpectrum(bool value) =>
+      _saveVisualizerPrefs(_clone(state)..visualizerFullSpectrum = value);
+
+  Future<void> updateVisualizerUseGradientPalette(bool value) =>
+      _saveVisualizerPrefs(
+        _clone(state)..visualizerUseGradientPalette = value,
+      );
 
   Future<void> updateShowFullscreenABLooper(bool value) async {
     final newState = _clone(state)..showFullscreenABLooper = value;

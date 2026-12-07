@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:window_manager/window_manager.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/features/search/presentation/search_view.dart';
@@ -15,17 +17,70 @@ class KeyboardHandler extends ConsumerStatefulWidget {
   ConsumerState<KeyboardHandler> createState() => _KeyboardHandlerState();
 }
 
-class _KeyboardHandlerState extends ConsumerState<KeyboardHandler> {
+class _KeyboardHandlerState extends ConsumerState<KeyboardHandler>
+    with WidgetsBindingObserver, WindowListener {
+  bool get _isDesktop =>
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    WidgetsBinding.instance.addObserver(this);
+    if (_isDesktop) {
+      windowManager.addListener(this);
+    }
   }
 
   @override
   void dispose() {
+    if (_isDesktop) {
+      windowManager.removeListener(this);
+    }
+    WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     super.dispose();
+  }
+
+  void _releasePressedKeys() {
+    final kb = HardwareKeyboard.instance;
+    for (final physical in kb.physicalKeysPressed.toList()) {
+      final logical = kb.lookUpLayout(physical);
+      if (logical != null) {
+        kb.handleKeyEvent(
+          KeyUpEvent(
+            physicalKey: physical,
+            logicalKey: logical,
+            timeStamp: Duration.zero,
+          ),
+        );
+      }
+    }
+  }
+
+  void _resyncKeyboardModifiers() {
+    _releasePressedKeys();
+    HardwareKeyboard.instance.syncKeyboardState().catchError((_) {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _resyncKeyboardModifiers();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _releasePressedKeys();
+    }
+  }
+
+  @override
+  void onWindowFocus() {
+    _resyncKeyboardModifiers();
+  }
+
+  @override
+  void onWindowBlur() {
+    _releasePressedKeys();
   }
 
   bool _isEditing() {

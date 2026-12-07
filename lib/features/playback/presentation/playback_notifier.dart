@@ -24,6 +24,7 @@ import 'package:looper_player/core/scrobbler_service.dart';
 
 import 'package:looper_player/core/memory_service.dart';
 
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/data/scanner.dart';
 
 import 'package:window_manager/window_manager.dart';
@@ -3482,10 +3483,11 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
     void Function(int current, int total)? onProgress,
   }) async {
     try {
-      final songs = await DbService.isar.songs
-          .filter()
-          .albumEqualTo(album.name)
-          .findAll();
+      final songs = await AlbumKeyUtils.querySongsForAlbum(
+        DbService.isar,
+        albumName: album.name,
+        albumArtist: album.artist,
+      );
 
       if (songs.isEmpty) return false;
 
@@ -3524,6 +3526,8 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
                 newAlbumTitle ?? album.name,
 
                 bytes,
+
+                artistName: newAlbumArtist ?? album.artist,
               );
             }
           } catch (_) {
@@ -3605,27 +3609,35 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
           ? newAlbumTitle!.trim()
           : album.name;
 
+      final resolvedSongArtist = AlbumKeyUtils.resolveAlbumDisplayArtist(
+        songs,
+        album.artist,
+      );
+
       final finalArtistName = newAlbumArtist?.trim().isNotEmpty == true
           ? newAlbumArtist!.trim()
           : (newArtist?.trim().isNotEmpty == true
                 ? newArtist!.trim()
-                : album.artist);
+                : (resolvedSongArtist ?? album.artist));
 
       await DbService.isar.writeTxn(() async {
         await DbService.isar.songs.putAll(songs);
 
         final existingOld = album.id != Isar.autoIncrement
             ? await DbService.isar.albums.get(album.id)
-            : await DbService.isar.albums
-                  .filter()
-                  .nameEqualTo(album.name)
-                  .findFirst();
+            : await AlbumKeyUtils.findAlbum(
+                DbService.isar,
+                albumName: album.name,
+                albumArtist: album.artist,
+              );
 
-        final existingTarget = finalAlbumName != album.name
-            ? await DbService.isar.albums
-                  .filter()
-                  .nameEqualTo(finalAlbumName)
-                  .findFirst()
+        final existingTarget = (finalAlbumName != album.name ||
+                !AlbumKeyUtils.sameArtist(finalArtistName, album.artist))
+            ? await AlbumKeyUtils.findAlbum(
+                DbService.isar,
+                albumName: finalAlbumName,
+                albumArtist: finalArtistName,
+              )
             : existingOld;
 
         if (existingOld != null &&
@@ -3695,9 +3707,13 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
           .updateActiveCollection(
             oldTitle: album.name,
 
+            oldArtist: album.artist,
+
             newTitle: finalAlbumName,
 
             newSubtitle: finalArtistName,
+
+            newArtist: finalArtistName,
 
             newArt: effectiveArtPath,
 
@@ -3804,7 +3820,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
       ref
           .read(appNavigationProvider.notifier)
-          .closeCollectionIfActive(album.name);
+          .closeCollectionIfActive(album.name, artist: album.artist);
 
       await _cleanUpOrphanedArtistsAndAlbums();
 
@@ -4210,14 +4226,28 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
       await DbService.isar.writeTxn(() async {
         final remainingSongs = await DbService.isar.songs.where().findAll();
 
-        final activeAlbumNames = remainingSongs.map((s) => s.album).toSet();
-
-        final activeArtistNames = remainingSongs.map((s) => s.artist).toSet();
+        final activeArtistNames = <String>{};
+        for (final s in remainingSongs) {
+          if (s.artist != null && s.artist!.isNotEmpty) {
+            activeArtistNames.add(s.artist!.trim().toLowerCase());
+          }
+          if (s.albumArtist != null && s.albumArtist!.isNotEmpty) {
+            activeArtistNames.add(s.albumArtist!.trim().toLowerCase());
+          }
+        }
 
         final allAlbums = await DbService.isar.albums.where().findAll();
 
         final albumsToDelete = allAlbums
-            .where((a) => !activeAlbumNames.contains(a.name))
+            .where(
+              (a) => !remainingSongs.any(
+                (s) => AlbumKeyUtils.songMatchesAlbum(
+                  s,
+                  albumName: a.name,
+                  albumArtist: a.artist,
+                ),
+              ),
+            )
             .map((a) => a.id)
             .toList();
 
@@ -4228,7 +4258,9 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
         final allArtists = await DbService.isar.artists.where().findAll();
 
         final artistsToDelete = allArtists
-            .where((art) => !activeArtistNames.contains(art.name))
+            .where(
+              (art) => !activeArtistNames.contains(art.name.trim().toLowerCase()),
+            )
             .map((art) => art.id)
             .toList();
 

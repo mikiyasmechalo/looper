@@ -9,6 +9,7 @@ import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/db_service.dart';
 import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/data/artist_image_service.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/presentation/library_notifier.dart';
@@ -81,16 +82,20 @@ Future<void> showAlbumOptionsBottomSheet({
   required WidgetRef ref,
   required Album album,
 }) async {
-  final songs = await DbService.isar.songs
-      .filter()
-      .albumEqualTo(album.name)
-      .findAll();
+  final songs = await AlbumKeyUtils.querySongsForAlbum(
+    DbService.isar,
+    albumName: album.name,
+    albumArtist: album.artist,
+  );
   if (!context.mounted) return;
+  final displayArtist =
+      AlbumKeyUtils.resolveAlbumDisplayArtist(songs, album.artist) ??
+      album.artist;
   showCollectionOptionsBottomSheet(
     context: context,
     ref: ref,
     title: album.name,
-    subtitle: album.artist,
+    subtitle: displayArtist,
     artPath: album.artPath,
     songs: songs,
     album: album,
@@ -703,36 +708,49 @@ class _CollectionOptionsSheetContent extends ConsumerWidget {
                             );
                           },
                         ),
-                      if (album != null && album!.artist != null && album!.artist!.isNotEmpty)
-                        MenuOptionTile(
-                          label: 'Go to Artist (${album!.artist})',
-                          icon: LucideIcons.user,
-                          iconColor: accentColor,
-                          onTap: () async {
-                            HapticFeedback.lightImpact();
-                            Navigator.pop(context);
-                            final artistSongs = await DbService.isar.songs
-                                .filter()
-                                .artistEqualTo(album!.artist!)
-                                .or()
-                                .albumArtistEqualTo(album!.artist!)
-                                .findAll();
-                            final artistRecord = await DbService.isar.artists
-                                .filter()
-                                .nameEqualTo(album!.artist!, caseSensitive: false)
-                                .findFirst();
-                            final artistArt = artistRecord?.artistImageUrl;
-                            final isLocal = artistArt != null && !artistArt.startsWith('http');
-                            final isNetwork = artistArt != null && artistArt.startsWith('http');
-                            ref.read(appNavigationProvider.notifier).showCollection(
-                                  title: album!.artist!,
-                                  subtitle: 'Artist',
-                                  art: isLocal ? artistArt : artistRecord?.artPath,
-                                  imageUrl: isNetwork ? artistArt : null,
-                                  images: artistRecord?.artistImages,
-                                  songs: artistSongs,
-                                  highlightItem: NavItem.artists,
-                                );
+                      if (album != null)
+                        Builder(
+                          builder: (context) {
+                            final resolvedArtist =
+                                AlbumKeyUtils.resolveAlbumDisplayArtist(
+                                  songs,
+                                  album!.artist,
+                                ) ??
+                                album!.artist;
+                            if (resolvedArtist == null || resolvedArtist.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            return MenuOptionTile(
+                              label: 'Go to Artist ($resolvedArtist)',
+                              icon: LucideIcons.user,
+                              iconColor: accentColor,
+                              onTap: () async {
+                                HapticFeedback.lightImpact();
+                                Navigator.pop(context);
+                                final artistSongs = await DbService.isar.songs
+                                    .filter()
+                                    .artistEqualTo(resolvedArtist)
+                                    .or()
+                                    .albumArtistEqualTo(resolvedArtist)
+                                    .findAll();
+                                final artistRecord = await DbService.isar.artists
+                                    .filter()
+                                    .nameEqualTo(resolvedArtist, caseSensitive: false)
+                                    .findFirst();
+                                final artistArt = artistRecord?.artistImageUrl;
+                                final isLocal = artistArt != null && !artistArt.startsWith('http');
+                                final isNetwork = artistArt != null && artistArt.startsWith('http');
+                                ref.read(appNavigationProvider.notifier).showCollection(
+                                      title: resolvedArtist,
+                                      subtitle: 'Artist',
+                                      art: isLocal ? artistArt : artistRecord?.artPath,
+                                      imageUrl: isNetwork ? artistArt : null,
+                                      images: artistRecord?.artistImages,
+                                      songs: artistSongs,
+                                      highlightItem: NavItem.artists,
+                                    );
+                              },
+                            );
                           },
                         ),
                       if (playlist != null)

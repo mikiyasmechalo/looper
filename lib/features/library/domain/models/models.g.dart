@@ -4977,11 +4977,24 @@ const AlbumSchema = CollectionSchema(
     r'name': IndexSchema(
       id: 879695947855722453,
       name: r'name',
-      unique: true,
+      unique: false,
       replace: false,
       properties: [
         IndexPropertySchema(
           name: r'name',
+          type: IndexType.hash,
+          caseSensitive: true,
+        )
+      ],
+    ),
+    r'artist': IndexSchema(
+      id: 5842945185359817302,
+      name: r'artist',
+      unique: false,
+      replace: false,
+      properties: [
+        IndexPropertySchema(
+          name: r'artist',
           type: IndexType.hash,
           caseSensitive: true,
         )
@@ -5108,60 +5121,6 @@ void _albumAttach(IsarCollection<dynamic> col, Id id, Album object) {
   object.id = id;
 }
 
-extension AlbumByIndex on IsarCollection<Album> {
-  Future<Album?> getByName(String name) {
-    return getByIndex(r'name', [name]);
-  }
-
-  Album? getByNameSync(String name) {
-    return getByIndexSync(r'name', [name]);
-  }
-
-  Future<bool> deleteByName(String name) {
-    return deleteByIndex(r'name', [name]);
-  }
-
-  bool deleteByNameSync(String name) {
-    return deleteByIndexSync(r'name', [name]);
-  }
-
-  Future<List<Album?>> getAllByName(List<String> nameValues) {
-    final values = nameValues.map((e) => [e]).toList();
-    return getAllByIndex(r'name', values);
-  }
-
-  List<Album?> getAllByNameSync(List<String> nameValues) {
-    final values = nameValues.map((e) => [e]).toList();
-    return getAllByIndexSync(r'name', values);
-  }
-
-  Future<int> deleteAllByName(List<String> nameValues) {
-    final values = nameValues.map((e) => [e]).toList();
-    return deleteAllByIndex(r'name', values);
-  }
-
-  int deleteAllByNameSync(List<String> nameValues) {
-    final values = nameValues.map((e) => [e]).toList();
-    return deleteAllByIndexSync(r'name', values);
-  }
-
-  Future<Id> putByName(Album object) {
-    return putByIndex(r'name', object);
-  }
-
-  Id putByNameSync(Album object, {bool saveLinks = true}) {
-    return putByIndexSync(r'name', object, saveLinks: saveLinks);
-  }
-
-  Future<List<Id>> putAllByName(List<Album> objects) {
-    return putAllByIndex(r'name', objects);
-  }
-
-  List<Id> putAllByNameSync(List<Album> objects, {bool saveLinks = true}) {
-    return putAllByIndexSync(r'name', objects, saveLinks: saveLinks);
-  }
-}
-
 extension AlbumQueryWhereSort on QueryBuilder<Album, Album, QWhere> {
   QueryBuilder<Album, Album, QAfterWhere> anyId() {
     return QueryBuilder.apply(this, (query) {
@@ -5281,6 +5240,70 @@ extension AlbumQueryWhere on QueryBuilder<Album, Album, QWhereClause> {
               indexName: r'name',
               lower: [],
               upper: [name],
+              includeUpper: false,
+            ));
+      }
+    });
+  }
+
+  QueryBuilder<Album, Album, QAfterWhereClause> artistIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addWhereClause(IndexWhereClause.equalTo(
+        indexName: r'artist',
+        value: [null],
+      ));
+    });
+  }
+
+  QueryBuilder<Album, Album, QAfterWhereClause> artistIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addWhereClause(IndexWhereClause.between(
+        indexName: r'artist',
+        lower: [null],
+        includeLower: false,
+        upper: [],
+      ));
+    });
+  }
+
+  QueryBuilder<Album, Album, QAfterWhereClause> artistEqualTo(String? artist) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addWhereClause(IndexWhereClause.equalTo(
+        indexName: r'artist',
+        value: [artist],
+      ));
+    });
+  }
+
+  QueryBuilder<Album, Album, QAfterWhereClause> artistNotEqualTo(
+      String? artist) {
+    return QueryBuilder.apply(this, (query) {
+      if (query.whereSort == Sort.asc) {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'artist',
+              lower: [],
+              upper: [artist],
+              includeUpper: false,
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'artist',
+              lower: [artist],
+              includeLower: false,
+              upper: [],
+            ));
+      } else {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'artist',
+              lower: [artist],
+              includeLower: false,
+              upper: [],
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'artist',
+              lower: [],
+              upper: [artist],
               includeUpper: false,
             ));
       }
@@ -10549,78 +10572,83 @@ const AppSettingsSchema = CollectionSchema(
       name: r'showSongDurationInLists',
       type: IsarType.bool,
     ),
-    r'showTrayOnlyWhenMinimized': PropertySchema(
+    r'showTrayMenuOnHover': PropertySchema(
       id: 160,
+      name: r'showTrayMenuOnHover',
+      type: IsarType.bool,
+    ),
+    r'showTrayOnlyWhenMinimized': PropertySchema(
+      id: 161,
       name: r'showTrayOnlyWhenMinimized',
       type: IsarType.bool,
     ),
     r'shuffle': PropertySchema(
-      id: 161,
+      id: 162,
       name: r'shuffle',
       type: IsarType.bool,
     ),
     r'sidebarItemOrder': PropertySchema(
-      id: 162,
+      id: 163,
       name: r'sidebarItemOrder',
       type: IsarType.stringList,
     ),
     r'skippedUpdateVersion': PropertySchema(
-      id: 163,
+      id: 164,
       name: r'skippedUpdateVersion',
       type: IsarType.string,
     ),
     r'songViewStyleIndex': PropertySchema(
-      id: 164,
+      id: 165,
       name: r'songViewStyleIndex',
       type: IsarType.long,
     ),
     r'songsDarkness': PropertySchema(
-      id: 165,
+      id: 166,
       name: r'songsDarkness',
       type: IsarType.double,
     ),
     r'sortAscending': PropertySchema(
-      id: 166,
+      id: 167,
       name: r'sortAscending',
       type: IsarType.bool,
     ),
     r'sortStrategyIndex': PropertySchema(
-      id: 167,
+      id: 168,
       name: r'sortStrategyIndex',
       type: IsarType.long,
     ),
     r'stopOnTaskRemoved': PropertySchema(
-      id: 168,
+      id: 169,
       name: r'stopOnTaskRemoved',
       type: IsarType.bool,
     ),
     r'streamingQuality': PropertySchema(
-      id: 169,
+      id: 170,
       name: r'streamingQuality',
       type: IsarType.long,
     ),
     r'uniformLyricsFontSize': PropertySchema(
-      id: 170,
+      id: 171,
       name: r'uniformLyricsFontSize',
       type: IsarType.bool,
     ),
     r'useAlbumArtistForArtists': PropertySchema(
-      id: 171,
+      id: 172,
       name: r'useAlbumArtistForArtists',
       type: IsarType.bool,
     ),
     r'useNewFont': PropertySchema(
-      id: 172,
+      id: 173,
       name: r'useNewFont',
       type: IsarType.bool,
     ),
     r'useNewFontLyrics': PropertySchema(
-      id: 173,
+      id: 174,
       name: r'useNewFontLyrics',
       type: IsarType.bool,
     ),
     r'volume': PropertySchema(
-      id: 174,
+      id: 175,
       name: r'volume',
       type: IsarType.double,
     )
@@ -10872,21 +10900,22 @@ void _appSettingsSerialize(
   writer.writeBool(offsets[157], object.showSidebarRecentlyPlayed);
   writer.writeBool(offsets[158], object.showSidebarSongs);
   writer.writeBool(offsets[159], object.showSongDurationInLists);
-  writer.writeBool(offsets[160], object.showTrayOnlyWhenMinimized);
-  writer.writeBool(offsets[161], object.shuffle);
-  writer.writeStringList(offsets[162], object.sidebarItemOrder);
-  writer.writeString(offsets[163], object.skippedUpdateVersion);
-  writer.writeLong(offsets[164], object.songViewStyleIndex);
-  writer.writeDouble(offsets[165], object.songsDarkness);
-  writer.writeBool(offsets[166], object.sortAscending);
-  writer.writeLong(offsets[167], object.sortStrategyIndex);
-  writer.writeBool(offsets[168], object.stopOnTaskRemoved);
-  writer.writeLong(offsets[169], object.streamingQuality);
-  writer.writeBool(offsets[170], object.uniformLyricsFontSize);
-  writer.writeBool(offsets[171], object.useAlbumArtistForArtists);
-  writer.writeBool(offsets[172], object.useNewFont);
-  writer.writeBool(offsets[173], object.useNewFontLyrics);
-  writer.writeDouble(offsets[174], object.volume);
+  writer.writeBool(offsets[160], object.showTrayMenuOnHover);
+  writer.writeBool(offsets[161], object.showTrayOnlyWhenMinimized);
+  writer.writeBool(offsets[162], object.shuffle);
+  writer.writeStringList(offsets[163], object.sidebarItemOrder);
+  writer.writeString(offsets[164], object.skippedUpdateVersion);
+  writer.writeLong(offsets[165], object.songViewStyleIndex);
+  writer.writeDouble(offsets[166], object.songsDarkness);
+  writer.writeBool(offsets[167], object.sortAscending);
+  writer.writeLong(offsets[168], object.sortStrategyIndex);
+  writer.writeBool(offsets[169], object.stopOnTaskRemoved);
+  writer.writeLong(offsets[170], object.streamingQuality);
+  writer.writeBool(offsets[171], object.uniformLyricsFontSize);
+  writer.writeBool(offsets[172], object.useAlbumArtistForArtists);
+  writer.writeBool(offsets[173], object.useNewFont);
+  writer.writeBool(offsets[174], object.useNewFontLyrics);
+  writer.writeDouble(offsets[175], object.volume);
 }
 
 AppSettings _appSettingsDeserialize(
@@ -11057,21 +11086,22 @@ AppSettings _appSettingsDeserialize(
   object.showSidebarRecentlyPlayed = reader.readBool(offsets[157]);
   object.showSidebarSongs = reader.readBool(offsets[158]);
   object.showSongDurationInLists = reader.readBool(offsets[159]);
-  object.showTrayOnlyWhenMinimized = reader.readBool(offsets[160]);
-  object.shuffle = reader.readBool(offsets[161]);
-  object.sidebarItemOrder = reader.readStringList(offsets[162]) ?? [];
-  object.skippedUpdateVersion = reader.readString(offsets[163]);
-  object.songViewStyleIndex = reader.readLong(offsets[164]);
-  object.songsDarkness = reader.readDouble(offsets[165]);
-  object.sortAscending = reader.readBool(offsets[166]);
-  object.sortStrategyIndex = reader.readLong(offsets[167]);
-  object.stopOnTaskRemoved = reader.readBool(offsets[168]);
-  object.streamingQuality = reader.readLong(offsets[169]);
-  object.uniformLyricsFontSize = reader.readBool(offsets[170]);
-  object.useAlbumArtistForArtists = reader.readBool(offsets[171]);
-  object.useNewFont = reader.readBool(offsets[172]);
-  object.useNewFontLyrics = reader.readBool(offsets[173]);
-  object.volume = reader.readDouble(offsets[174]);
+  object.showTrayMenuOnHover = reader.readBool(offsets[160]);
+  object.showTrayOnlyWhenMinimized = reader.readBool(offsets[161]);
+  object.shuffle = reader.readBool(offsets[162]);
+  object.sidebarItemOrder = reader.readStringList(offsets[163]) ?? [];
+  object.skippedUpdateVersion = reader.readString(offsets[164]);
+  object.songViewStyleIndex = reader.readLong(offsets[165]);
+  object.songsDarkness = reader.readDouble(offsets[166]);
+  object.sortAscending = reader.readBool(offsets[167]);
+  object.sortStrategyIndex = reader.readLong(offsets[168]);
+  object.stopOnTaskRemoved = reader.readBool(offsets[169]);
+  object.streamingQuality = reader.readLong(offsets[170]);
+  object.uniformLyricsFontSize = reader.readBool(offsets[171]);
+  object.useAlbumArtistForArtists = reader.readBool(offsets[172]);
+  object.useNewFont = reader.readBool(offsets[173]);
+  object.useNewFontLyrics = reader.readBool(offsets[174]);
+  object.volume = reader.readDouble(offsets[175]);
   return object;
 }
 
@@ -11407,23 +11437,23 @@ P _appSettingsDeserializeProp<P>(
     case 161:
       return (reader.readBool(offset)) as P;
     case 162:
-      return (reader.readStringList(offset) ?? []) as P;
+      return (reader.readBool(offset)) as P;
     case 163:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringList(offset) ?? []) as P;
     case 164:
-      return (reader.readLong(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 165:
-      return (reader.readDouble(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 166:
-      return (reader.readBool(offset)) as P;
+      return (reader.readDouble(offset)) as P;
     case 167:
-      return (reader.readLong(offset)) as P;
+      return (reader.readBool(offset)) as P;
     case 168:
-      return (reader.readBool(offset)) as P;
-    case 169:
       return (reader.readLong(offset)) as P;
-    case 170:
+    case 169:
       return (reader.readBool(offset)) as P;
+    case 170:
+      return (reader.readLong(offset)) as P;
     case 171:
       return (reader.readBool(offset)) as P;
     case 172:
@@ -11431,6 +11461,8 @@ P _appSettingsDeserializeProp<P>(
     case 173:
       return (reader.readBool(offset)) as P;
     case 174:
+      return (reader.readBool(offset)) as P;
+    case 175:
       return (reader.readDouble(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -18183,6 +18215,16 @@ extension AppSettingsQueryFilter
   }
 
   QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
+      showTrayMenuOnHoverEqualTo(bool value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'showTrayMenuOnHover',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
       showTrayOnlyWhenMinimizedEqualTo(bool value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.equalTo(
@@ -21027,6 +21069,20 @@ extension AppSettingsQuerySortBy
   }
 
   QueryBuilder<AppSettings, AppSettings, QAfterSortBy>
+      sortByShowTrayMenuOnHover() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showTrayMenuOnHover', Sort.asc);
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QAfterSortBy>
+      sortByShowTrayMenuOnHoverDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showTrayMenuOnHover', Sort.desc);
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QAfterSortBy>
       sortByShowTrayOnlyWhenMinimized() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'showTrayOnlyWhenMinimized', Sort.asc);
@@ -23325,6 +23381,20 @@ extension AppSettingsQuerySortThenBy
   }
 
   QueryBuilder<AppSettings, AppSettings, QAfterSortBy>
+      thenByShowTrayMenuOnHover() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showTrayMenuOnHover', Sort.asc);
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QAfterSortBy>
+      thenByShowTrayMenuOnHoverDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showTrayMenuOnHover', Sort.desc);
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QAfterSortBy>
       thenByShowTrayOnlyWhenMinimized() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'showTrayOnlyWhenMinimized', Sort.asc);
@@ -24617,6 +24687,13 @@ extension AppSettingsQueryWhereDistinct
   }
 
   QueryBuilder<AppSettings, AppSettings, QDistinct>
+      distinctByShowTrayMenuOnHover() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'showTrayMenuOnHover');
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QDistinct>
       distinctByShowTrayOnlyWhenMinimized() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'showTrayOnlyWhenMinimized');
@@ -25785,6 +25862,13 @@ extension AppSettingsQueryProperty
       showSongDurationInListsProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'showSongDurationInLists');
+    });
+  }
+
+  QueryBuilder<AppSettings, bool, QQueryOperations>
+      showTrayMenuOnHoverProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'showTrayMenuOnHover');
     });
   }
 

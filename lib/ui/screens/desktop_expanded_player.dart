@@ -27,8 +27,11 @@ import 'package:looper_player/ui/widgets/animated_duration_counter.dart';
 import 'package:looper_player/ui/widgets/song_options_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/looper_dropdown.dart';
 import 'package:looper_player/ui/widgets/volume_scroll_listener.dart';
+import 'package:looper_player/ui/widgets/consolidated_visualizer.dart';
+import 'package:looper_player/ui/widgets/visualizer_palette.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/playback/presentation/audio_level_provider.dart';
+import 'package:looper_player/features/playback/presentation/visualizer_engine.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_notifier.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_view.dart';
@@ -215,7 +218,7 @@ class _DesktopExpandedPlayerState extends ConsumerState<DesktopExpandedPlayer>
     final bool hasArt = artPath != null && artPath.isNotEmpty;
     final showBottomVisualizer = settings.fullscreenVisualizerEnabled;
 
-    final double visualizerHeight = (screenHeight * 0.32).clamp(220.0, 380.0);
+    final double visualizerHeight = (screenHeight * 0.25).clamp(150.0, 260.0);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -279,10 +282,19 @@ class _DesktopExpandedPlayerState extends ConsumerState<DesktopExpandedPlayer>
               bottom: 0,
               height: visualizerHeight,
               child: IgnorePointer(
-                child: _DesktopBottomVisualizer(
+                child: ConsolidatedVisualizer(
                   isPlaying: isPlaying,
                   accent: colorScheme.primary,
-                  densityIndex: settings.fullscreenVisualizerDensity,
+                  barCount: switch (settings.fullscreenVisualizerDensity) {
+                    0 => 64,
+                    2 => 128,
+                    3 => 160,
+                    _ => 96,
+                  },
+                  horizontalPadding: 16.0,
+                  maxHeightFraction: 0.82,
+                  opacity: 0.76,
+                  fadeOutDuration: const Duration(milliseconds: 600),
                 ),
               ),
             ),
@@ -1732,70 +1744,34 @@ class VisualizerSeekBar extends ConsumerStatefulWidget {
 
 class _VisualizerSeekBarState extends ConsumerState<VisualizerSeekBar>
     with SingleTickerProviderStateMixin {
-  int _barCount = 56;
-  late List<double> _smoothed;
-
-  static const double _attack = 0.40;
-  static const double _release = 0.07;
-
-  late Ticker _ticker;
-  Duration _elapsed = Duration.zero;
+  late final ConsolidatedVisualizerProcessor _processor;
+  late final Ticker _ticker;
   Duration _lastTickTime = Duration.zero;
-
-  late List<double> _sinePhase;
-  late List<double> _sineFreq;
-  late List<double> _freqGain;
-  late List<double> _norm;
-  late List<double> _audioFreqScale;
-  late List<double> _bellShape;
-  late List<double> _trebleBoost;
-  late List<double> _fallbackScale;
+  int _paintVersion = 0;
 
   @override
   void initState() {
     super.initState();
-    _initBars(widget.barCount);
+    _processor = ConsolidatedVisualizerProcessor(barCount: widget.barCount);
     _ticker = createTicker(_onTick);
     if (widget.isPlaying) {
       _ticker.start();
     }
   }
 
-  void _initBars(int count) {
-    _barCount = count.clamp(8, 200);
-    _smoothed = List.filled(_barCount, 0.0);
-    _sinePhase = List.generate(
-      _barCount,
-      (i) => (i / _barCount) * 2 * pi + (i % 3) * 1.1,
-    );
-    _sineFreq = List.generate(_barCount, (i) => 1.0 + (i % 5) * 0.3);
-    _freqGain = List.generate(_barCount, (i) {
-      final norm = _barCount > 1 ? i / (_barCount - 1) : 0.0;
-      return (0.55 + 0.72 * pow(norm, 0.55)).clamp(0.3, 1.3);
-    });
-    final center = (_barCount - 1) / 2.0;
-    _norm = List.generate(_barCount, (i) => (i - center).abs() / center);
-    _audioFreqScale = List.generate(_barCount, (i) => pow(_norm[i], 0.85).toDouble());
-    _bellShape = List.generate(
-      _barCount,
-      (i) => (1.0 - 0.20 * pow(_norm[i], 1.4)).clamp(0.4, 1.0),
-    );
-    _trebleBoost = List.generate(
-      _barCount,
-      (i) => (0.75 + 0.60 * pow(_norm[i], 0.6)).clamp(0.5, 1.35),
-    );
-    _fallbackScale = List.generate(_barCount, (i) => (1.0 - _norm[i] * 0.45));
-  }
-
   @override
   void didUpdateWidget(covariant VisualizerSeekBar old) {
     super.didUpdateWidget(old);
     if (widget.barCount != old.barCount) {
-      _initBars(widget.barCount);
+      _processor.setBarCount(widget.barCount);
+      _paintVersion++;
     }
     if (widget.isPlaying != old.isPlaying) {
       if (widget.isPlaying) {
+        _lastTickTime = Duration.zero;
         if (!_ticker.isActive) _ticker.start();
+      } else if (!_ticker.isActive && !_processor.isSettled) {
+        _ticker.start();
       }
     }
   }
@@ -1807,78 +1783,39 @@ class _VisualizerSeekBarState extends ConsumerState<VisualizerSeekBar>
       _lastTickTime = Duration.zero;
       return;
     }
-    if (_lastTickTime != Duration.zero && (elapsed - _lastTickTime).inMilliseconds < 33) {
+    final dtMs =
+        _lastTickTime == Duration.zero
+            ? 33.0
+            : (elapsed - _lastTickTime).inMicroseconds / 1000.0;
+    if (_lastTickTime != Duration.zero && dtMs < 32.0) {
       return;
     }
     _lastTickTime = elapsed;
-    _elapsed = elapsed;
 
-    final raw = ref.read(spectrumProvider);
-    final hasFftData = raw.isNotEmpty && raw.any((v) => v > 0.01);
-    final t = elapsed.inMicroseconds / 1000000.0;
+    final settings = ref.read(settingsProvider);
+    final engine = VisualizerEngineMode.fromIndex(settings.visualizerEngine);
+    final frame = ref.read(spectrumFrameProvider);
 
-    bool changed = false;
-    for (int i = 0; i < _barCount; i++) {
-      double target;
+    // Keep seekbar's signature padded baseline during active playback while
+    // sharing the consolidated DSP calculation engine.
+    final changed = _processor.step(
+      frame: frame,
+      elapsed: elapsed,
+      dtMs: dtMs,
+      isPlaying: widget.isPlaying,
+      engine: engine,
+      fullSpectrum: settings.visualizerFullSpectrum,
+      minActiveLevel: widget.isPlaying ? 0.06 : 0.0,
+    );
 
-      if (!widget.isPlaying) {
-        target = 0.0;
-      } else if (hasFftData) {
-        final rawPos = _audioFreqScale[i] * (raw.length - 1);
-        final idx0 = rawPos.floor().clamp(0, raw.length - 1);
-        final idx1 = rawPos.ceil().clamp(0, raw.length - 1);
-        final frac = rawPos - idx0;
-        final interpolated = raw[idx0] * (1.0 - frac) + raw[idx1] * frac;
-
-        final startIdx = idx0;
-        final endIdx = (rawPos + raw.length / _barCount).ceil().clamp(
-          startIdx + 1,
-          raw.length,
-        );
-        double rangePeak = 0;
-        for (int j = startIdx; j < endIdx; j++) {
-          if (raw[j] > rangePeak) rangePeak = raw[j];
-        }
-
-        final peak = max(interpolated, rangePeak);
-        target = (peak * _trebleBoost[i] * _bellShape[i]).clamp(0.0, 1.0);
-      } else {
-        final v =
-            (sin(t * _sineFreq[i] * 2.5 + _sinePhase[i]) * 0.4 +
-                    sin(t * _sineFreq[i] * 1.3 + _sinePhase[i] * 0.7) * 0.3) *
-                0.5 +
-            0.5;
-        target = (v * _fallbackScale[i]).clamp(0.1, 1.0);
-      }
-
-      if (widget.isPlaying && target > 0.05) {
-        final diff = (target - _smoothed[i]).abs();
-        if (diff < 0.035) {
-          final jitter =
-              sin(t * (2.2 + _sineFreq[i] * 0.6) + _sinePhase[i] * 1.3) * 0.030;
-          target = (target + jitter).clamp(0.0, 1.0);
-        }
-      }
-
-      final alpha = target > _smoothed[i] ? _attack : _release;
-      final next = _smoothed[i] + (target - _smoothed[i]) * alpha;
-      if ((next - _smoothed[i]).abs() > 0.0005) {
-        _smoothed[i] = next;
-        changed = true;
-      }
+    if (!widget.isPlaying && _processor.isSettled) {
+      if (_ticker.isActive) _ticker.stop();
+      _lastTickTime = Duration.zero;
+      if (changed) setState(() => _paintVersion++);
+      return;
     }
 
-    if (!widget.isPlaying) {
-      final allSettled = _smoothed.every((v) => v < 0.005);
-      if (allSettled) {
-        _smoothed.fillRange(0, _barCount, 0.0);
-        if (changed) setState(() {});
-        if (_ticker.isActive) _ticker.stop();
-        return;
-      }
-    }
-
-    if (changed) setState(() {});
+    if (changed) setState(() => _paintVersion++);
   }
 
   @override
@@ -1900,13 +1837,25 @@ class _VisualizerSeekBarState extends ConsumerState<VisualizerSeekBar>
         if (_ticker.isActive) _ticker.stop();
         _lastTickTime = Duration.zero;
       } else if (widget.isPlaying) {
+        _lastTickTime = Duration.zero;
         if (!_ticker.isActive) _ticker.start();
       }
     });
 
-    // Keep spectrumProvider active without rebuilding widget on every FFT frame
-    ref.listen<List<double>>(spectrumProvider, (previous, next) {});
+    // Keep spectrumFrameProvider active without rebuilding widget on every FFT frame
+    ref.listen<SpectrumFrameSnapshot>(spectrumFrameProvider, (previous, next) {
+      if (!ref.read(isWindowMinimizedProvider) &&
+          widget.isPlaying &&
+          next.bins.isNotEmpty &&
+          !_ticker.isActive) {
+        _lastTickTime = Duration.zero;
+        _ticker.start();
+      }
+    });
 
+    final useGradientPalette = ref.watch(
+      settingsProvider.select((s) => s.visualizerUseGradientPalette),
+    );
     final progress = widget.duration.inMilliseconds > 0
         ? (widget.position.inMilliseconds / widget.duration.inMilliseconds)
               .clamp(0.0, 1.0)
@@ -1939,9 +1888,11 @@ class _VisualizerSeekBarState extends ConsumerState<VisualizerSeekBar>
               width: double.infinity,
               child: CustomPaint(
                 painter: _VisualizerSeekBarPainter(
-                  heights: _smoothed.toList(growable: false),
+                  heights: _processor.smoothedLevels,
+                  paintVersion: _paintVersion,
                   progress: progress,
                   accent: accent,
+                  useGradientPalette: useGradientPalette,
                   unfilledColor: unfilled,
                   minHeight: 4.0,
                 ),
@@ -1957,15 +1908,19 @@ class _VisualizerSeekBarState extends ConsumerState<VisualizerSeekBar>
 
 class _VisualizerSeekBarPainter extends CustomPainter {
   final List<double> heights;
+  final int paintVersion;
   final double progress;
   final Color accent;
+  final bool useGradientPalette;
   final Color unfilledColor;
   final double minHeight;
 
   const _VisualizerSeekBarPainter({
     required this.heights,
+    required this.paintVersion,
     required this.progress,
     required this.accent,
+    required this.useGradientPalette,
     required this.unfilledColor,
     this.minHeight = 4.0,
   });
@@ -1991,14 +1946,10 @@ class _VisualizerSeekBarPainter extends CustomPainter {
     final playheadX = size.width * progress;
 
     final fillPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.bottomCenter,
-        end: Alignment.topCenter,
-        colors: [
-          accent.withValues(alpha: 1.0),
-          accent.withValues(alpha: 0.70),
-        ],
-        stops: const [0.0, 1.0],
+      ..shader = VisualizerPalette.buildGradient(
+        accent: accent,
+        style: VisualizerRenderStyle.bars,
+        useGradientPalette: useGradientPalette,
       ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
     final unfillPaint = Paint()..color = unfilledColor;
     final cornerRadius = Radius.circular(barW > 3.0 ? 2.5 : 1.5);
@@ -2020,9 +1971,10 @@ class _VisualizerSeekBarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_VisualizerSeekBarPainter old) =>
-      old.heights != heights ||
+      old.paintVersion != paintVersion ||
       old.progress != progress ||
       old.accent != accent ||
+      old.useGradientPalette != useGradientPalette ||
       old.unfilledColor != unfilledColor;
 }
 
@@ -3825,286 +3777,4 @@ class _LyricsListState extends ConsumerState<_LyricsList> {
       ],
     );
   }
-}
-
-class _DesktopBottomVisualizer extends ConsumerStatefulWidget {
-  final bool isPlaying;
-  final Color accent;
-  final int densityIndex;
-
-  const _DesktopBottomVisualizer({
-    required this.isPlaying,
-    required this.accent,
-    this.densityIndex = 2,
-  });
-
-  @override
-  ConsumerState<_DesktopBottomVisualizer> createState() =>
-      _DesktopBottomVisualizerState();
-}
-
-class _DesktopBottomVisualizerState
-    extends ConsumerState<_DesktopBottomVisualizer>
-    with SingleTickerProviderStateMixin {
-  static int _getBarCount(int? densityIndex) {
-    switch (densityIndex) {
-      case 0:
-        return 64;
-      case 1:
-        return 96;
-      case 3:
-        return 160;
-      case 2:
-      default:
-        return 128;
-    }
-  }
-
-  late int _barCount;
-  late List<double> _smoothed;
-  static const double _attack = 0.75;
-  static const double _release = 0.32;
-
-  late Ticker _ticker;
-  Duration _lastTickTime = Duration.zero;
-
-  late List<double> _norm;
-  late List<double> _audioFreqScale;
-  late List<double> _bellContour;
-  late List<double> _barVariance;
-
-  void _initBars(int count) {
-    _barCount = count;
-    _smoothed = List.filled(_barCount, 0.0);
-    _norm = List.generate(
-      _barCount,
-      (i) {
-        final center = (_barCount - 1) / 2.0;
-        return (i - center).abs() / center;
-      },
-    );
-    _audioFreqScale = List.generate(
-      _barCount,
-      (i) => pow(_norm[i], 0.95).toDouble(),
-    );
-    // Expressive cosine bell arch: center peaks prominently, edges taper smoothly
-    _bellContour = List.generate(
-      _barCount,
-      (i) {
-        final arch = cos(_norm[i] * 1.45);
-        return (arch * 0.55 + 0.45).clamp(0.38, 1.0); // 1.0 at center -> 0.45 at edges
-      },
-    );
-    // Dynamic multi-harmonic bar variance: ensures lively jagged contour, never a flat comb
-    _barVariance = List.generate(
-      _barCount,
-      (i) {
-        final s1 = sin(i * 1.55 + (i % 3) * 2.1);
-        final s2 = cos(i * 0.9 + (i % 5) * 1.7);
-        final s3 = sin(i * 3.3);
-        final v = 0.68 + 0.44 * (s1.abs() * 0.45 + s2.abs() * 0.35 + s3.abs() * 0.20);
-        return v.clamp(0.68, 1.18);
-      },
-    );
-  }
-
-  void _startTicker() {
-    if (ref.read(isWindowMinimizedProvider)) return;
-    _lastTickTime = Duration.zero;
-    if (!_ticker.isActive) {
-      _ticker.start();
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _initBars(_getBarCount(widget.densityIndex));
-    _ticker = createTicker(_onTick);
-    if (widget.isPlaying) {
-      _startTicker();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _DesktopBottomVisualizer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.densityIndex != oldWidget.densityIndex) {
-      _initBars(_getBarCount(widget.densityIndex));
-    }
-    if (widget.isPlaying != oldWidget.isPlaying) {
-      if (widget.isPlaying) {
-        _startTicker();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    super.dispose();
-  }
-
-  void _onTick(Duration elapsed) {
-    if (!mounted) return;
-    if (ref.read(isWindowMinimizedProvider)) {
-      if (_ticker.isActive) _ticker.stop();
-      _lastTickTime = Duration.zero;
-      return;
-    }
-    final delta = elapsed - _lastTickTime;
-    if (_lastTickTime != Duration.zero && delta.inMilliseconds >= 0 && delta.inMilliseconds < 33) {
-      return;
-    }
-    _lastTickTime = elapsed;
-
-    final raw = ref.read(spectrumProvider);
-    final hasFftData = widget.isPlaying && raw.isNotEmpty && raw.any((v) => v > 0.02);
-
-    bool changed = false;
-    for (int i = 0; i < _barCount; i++) {
-      double target = 0.0;
-      if (hasFftData) {
-        final audioFreqScale = _audioFreqScale[i];
-        const minBucket = 1.8;
-        final maxActiveBucket = (raw.length * 0.88).clamp(
-          minBucket + 2.0,
-          raw.length.toDouble() - 1,
-        );
-        // Frequency dispersion across adjacent bars for distinct motion
-        final freqJitter = sin(i * 2.3 + (i % 7) * 1.3) * 1.5;
-        final rawPos = (minBucket + audioFreqScale * (maxActiveBucket - minBucket) + freqJitter)
-            .clamp(0.0, raw.length - 1.0);
-        final idx0 = rawPos.floor().clamp(0, raw.length - 1);
-        final idx1 = rawPos.ceil().clamp(0, raw.length - 1);
-        final frac = rawPos - idx0;
-        final interpolated = raw[idx0] * (1.0 - frac) + raw[idx1] * frac;
-
-        // Dynamic contrast power curve: expands transient peaks and valleys for lively bouncing motion
-        final dynamicVal = pow(interpolated.clamp(0.0, 1.0), 1.5).toDouble();
-        final softKnee = dynamicVal / (1.0 + 0.18 * dynamicVal);
-        target = softKnee * 1.32 * _bellContour[i] * _barVariance[i];
-      }
-
-      final alpha = target > _smoothed[i] ? _attack : _release;
-      final next = _smoothed[i] + (target - _smoothed[i]) * alpha;
-      if ((next - _smoothed[i]).abs() > 0.0005) {
-        _smoothed[i] = next;
-        changed = true;
-      }
-    }
-
-    if (!widget.isPlaying) {
-      final allSettled = _smoothed.every((v) => v < 0.005);
-      if (allSettled) {
-        _smoothed.fillRange(0, _barCount, 0.0);
-        if (changed) setState(() {});
-        if (_ticker.isActive) _ticker.stop();
-        _lastTickTime = Duration.zero;
-        return;
-      }
-    }
-
-    if (changed) {
-      setState(() {});
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.listen<bool>(isWindowMinimizedProvider, (previous, isMinimized) {
-      if (isMinimized) {
-        if (_ticker.isActive) _ticker.stop();
-        _lastTickTime = Duration.zero;
-      } else if (widget.isPlaying) {
-        _startTicker();
-      }
-    });
-
-    // Keep spectrumProvider active and listening to real mpv FFT stream; wake ticker on fresh audio
-    ref.listen<List<double>>(spectrumProvider, (previous, next) {
-      if (!ref.read(isWindowMinimizedProvider) && widget.isPlaying && next.any((v) => v > 0.02)) {
-        if (!_ticker.isActive) {
-          _startTicker();
-        }
-      }
-    });
-
-    return AnimatedOpacity(
-      opacity: widget.isPlaying ? 1.0 : 0.0,
-      duration: const Duration(milliseconds: 600),
-      child: CustomPaint(
-        painter: _DesktopBottomVisualizerPainter(
-          levels: _smoothed.toList(growable: false),
-          accent: widget.accent,
-        ),
-        size: Size.infinite,
-      ),
-    );
-  }
-}
-
-class _DesktopBottomVisualizerPainter extends CustomPainter {
-  final List<double> levels;
-  final Color accent;
-
-  const _DesktopBottomVisualizerPainter({
-    required this.levels,
-    required this.accent,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (levels.isEmpty || size.width <= 0 || size.height <= 0) return;
-    if (levels.every((v) => v <= 0.001)) return;
-
-    final count = levels.length;
-    const hPad = 16.0;
-    final totalW = size.width - hPad * 2;
-    final barW = totalW / (count * 1.55);
-    final gap = barW * 0.55;
-    final slotW = barW + gap;
-
-    final fieldW = slotW * count - gap;
-    final startX = (size.width - fieldW) / 2;
-
-    final maxH = size.height * 0.76;
-    const minH = 0.0;
-
-    final shader = LinearGradient(
-      begin: Alignment.bottomCenter,
-      end: Alignment.topCenter,
-      colors: [
-        accent.withValues(alpha: 0.90),
-        accent.withValues(alpha: 0.72),
-        accent.withValues(alpha: 0.48),
-        accent.withValues(alpha: 0.28),
-      ],
-      stops: const [0.0, 0.45, 0.80, 1.0],
-    ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    final paint = Paint()
-      ..style = PaintingStyle.fill
-      ..shader = shader;
-    final cornerRadius = Radius.circular(barW / 2);
-
-    for (int i = 0; i < count; i++) {
-      final val = levels[i];
-      if (val <= 0.002) continue;
-      // No clipping cap: bars move dynamically with full vertical expression
-      final h = minH + maxH * val;
-      if (h <= 0.5) continue;
-      final x = startX + i * slotW;
-      final top = size.height - h;
-
-      final rect = Rect.fromLTWH(x, top, barW, h);
-      final rrect = RRect.fromRectAndRadius(rect, cornerRadius);
-      canvas.drawRRect(rrect, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DesktopBottomVisualizerPainter oldDelegate) =>
-      oldDelegate.levels != levels || oldDelegate.accent != accent;
-}
-
+}

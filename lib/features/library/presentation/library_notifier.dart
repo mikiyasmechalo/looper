@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:looper_player/core/logger_helper.dart';
 import 'package:looper_player/core/memory_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/data/scanner.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/core/db_service.dart';
@@ -712,22 +713,39 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
 
       // Clean up empty albums & artists
       final remainingSongs = await DbService.isar.songs.where().findAll();
-      final activeAlbumNames = remainingSongs.map((s) => s.album).whereType<String>().toSet();
       final activeArtistNames = <String>{};
       for (final s in remainingSongs) {
-        if (s.artist != null && s.artist!.isNotEmpty) activeArtistNames.add(s.artist!);
-        if (s.albumArtist != null && s.albumArtist!.isNotEmpty) activeArtistNames.add(s.albumArtist!);
+        if (s.artist != null && s.artist!.isNotEmpty) {
+          activeArtistNames.add(s.artist!.trim().toLowerCase());
+        }
+        if (s.albumArtist != null && s.albumArtist!.isNotEmpty) {
+          activeArtistNames.add(s.albumArtist!.trim().toLowerCase());
+        }
       }
-      
+
       // Load all albums and artists
       final allAlbums = await DbService.isar.albums.where().findAll();
-      final albumsToDelete = allAlbums.where((a) => !activeAlbumNames.contains(a.name)).map((a) => a.id).toList();
+      final albumsToDelete = allAlbums
+          .where(
+            (a) => !remainingSongs.any(
+              (s) => AlbumKeyUtils.songMatchesAlbum(
+                s,
+                albumName: a.name,
+                albumArtist: a.artist,
+              ),
+            ),
+          )
+          .map((a) => a.id)
+          .toList();
       if (albumsToDelete.isNotEmpty) {
         await DbService.isar.albums.deleteAll(albumsToDelete);
       }
 
       final allArtists = await DbService.isar.artists.where().findAll();
-      final artistsToDelete = allArtists.where((art) => !activeArtistNames.contains(art.name)).map((art) => art.id).toList();
+      final artistsToDelete = allArtists
+          .where((art) => !activeArtistNames.contains(art.name.trim().toLowerCase()))
+          .map((art) => art.id)
+          .toList();
       if (artistsToDelete.isNotEmpty) {
         await DbService.isar.artists.deleteAll(artistsToDelete);
       }
@@ -738,21 +756,38 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
     try {
       await DbService.isar.writeTxn(() async {
         final remainingSongs = await DbService.isar.songs.where().findAll();
-        final activeAlbumNames = remainingSongs.map((s) => s.album).whereType<String>().toSet();
         final activeArtistNames = <String>{};
         for (final s in remainingSongs) {
-          if (s.artist != null && s.artist!.isNotEmpty) activeArtistNames.add(s.artist!);
-          if (s.albumArtist != null && s.albumArtist!.isNotEmpty) activeArtistNames.add(s.albumArtist!);
+          if (s.artist != null && s.artist!.isNotEmpty) {
+            activeArtistNames.add(s.artist!.trim().toLowerCase());
+          }
+          if (s.albumArtist != null && s.albumArtist!.isNotEmpty) {
+            activeArtistNames.add(s.albumArtist!.trim().toLowerCase());
+          }
         }
 
         final allAlbums = await DbService.isar.albums.where().findAll();
-        final albumsToDelete = allAlbums.where((a) => !activeAlbumNames.contains(a.name)).map((a) => a.id).toList();
+        final albumsToDelete = allAlbums
+            .where(
+              (a) => !remainingSongs.any(
+                (s) => AlbumKeyUtils.songMatchesAlbum(
+                  s,
+                  albumName: a.name,
+                  albumArtist: a.artist,
+                ),
+              ),
+            )
+            .map((a) => a.id)
+            .toList();
         if (albumsToDelete.isNotEmpty) {
           await DbService.isar.albums.deleteAll(albumsToDelete);
         }
 
         final allArtists = await DbService.isar.artists.where().findAll();
-        final artistsToDelete = allArtists.where((art) => !activeArtistNames.contains(art.name)).map((art) => art.id).toList();
+        final artistsToDelete = allArtists
+            .where((art) => !activeArtistNames.contains(art.name.trim().toLowerCase()))
+            .map((art) => art.id)
+            .toList();
         if (artistsToDelete.isNotEmpty) {
           await DbService.isar.artists.deleteAll(artistsToDelete);
         }

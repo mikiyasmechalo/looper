@@ -12,6 +12,7 @@ import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/domain/models/library_sort_options.dart';
 import 'package:looper_player/core/db_service.dart';
 import 'package:looper_player/core/navigation_provider.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/artist_image.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
@@ -102,12 +103,20 @@ class _AlbumsGridState extends ConsumerState<AlbumsGrid> {
         final counts = <String, int>{};
         for (final song in ref.read(libraryProvider).songs) {
           if (song.album != null) {
-            counts[song.album!] = (counts[song.album!] ?? 0) + 1;
+            final key = AlbumKeyUtils.albumGroupKey(
+              song.album!,
+              AlbumKeyUtils.songAlbumOwner(song),
+            );
+            counts[key] = (counts[key] ?? 0) + 1;
           }
         }
-        list.sort((a, b) => asc
-            ? (counts[a.name] ?? 0).compareTo(counts[b.name] ?? 0)
-            : (counts[b.name] ?? 0).compareTo(counts[a.name] ?? 0));
+        list.sort((a, b) {
+          final ka = AlbumKeyUtils.albumGroupKey(a.name, a.artist);
+          final kb = AlbumKeyUtils.albumGroupKey(b.name, b.artist);
+          return asc
+              ? (counts[ka] ?? 0).compareTo(counts[kb] ?? 0)
+              : (counts[kb] ?? 0).compareTo(counts[ka] ?? 0);
+        });
       case AlbumSortOption.artistAlbumArtist:
         list.sort((a, b) => asc
             ? (a.artist ?? '').toLowerCase().compareTo((b.artist ?? '').toLowerCase())
@@ -457,14 +466,20 @@ class _AlbumsGridState extends ConsumerState<AlbumsGrid> {
     for (final s in allSongs) {
       final albumName = s.album;
       if (albumName == null || albumName.isEmpty) continue;
-      (byAlbum[albumName] ??= []).add(s);
+      final key = AlbumKeyUtils.albumGroupKey(
+        albumName,
+        AlbumKeyUtils.songAlbumOwner(s),
+      );
+      (byAlbum[key] ??= []).add(s);
     }
     for (final group in byAlbum.values) {
       group.sort((a, b) => (a.trackNumber ?? 0).compareTo(b.trackNumber ?? 0));
     }
     return [
       for (final album in albums)
-        if (byAlbum[album.name] case final g? when g.isNotEmpty) g,
+        if (byAlbum[AlbumKeyUtils.albumGroupKey(album.name, album.artist)]
+            case final g? when g.isNotEmpty)
+          g,
     ];
   }
 }
@@ -493,13 +508,25 @@ class _AlbumCardState extends ConsumerState<_AlbumCard> {
         !settings.disableBlur &&
         !settings.isBatterySaverActive;
     final isCurrentAlbum = ref.watch(
-      playbackProvider.select((s) => s.currentSong?.album == album.name),
+      playbackProvider.select(
+        (s) =>
+            s.currentSong != null &&
+            AlbumKeyUtils.songMatchesAlbum(
+              s.currentSong!,
+              albumName: album.name,
+              albumArtist: album.artist,
+            ),
+      ),
     );
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
     final nav = ref.watch(appNavigationProvider);
     final isSelected =
         nav.activeItem == NavItem.collectionDetail &&
-        nav.collectionTitle == album.name;
+        nav.collectionTitle == album.name &&
+        AlbumKeyUtils.sameArtist(
+          nav.collectionArtist ?? nav.collectionSubtitle,
+          album.artist,
+        );
 
     final int customColumns = ref.watch(settingsProvider.select((s) => s.albumGridColumns));
     final double favIconSize = switch (customColumns) {
@@ -531,10 +558,11 @@ class _AlbumCardState extends ConsumerState<_AlbumCard> {
               splashColor: Colors.white.withValues(alpha: 0.25),
               highlightColor: Colors.white.withValues(alpha: 0.15),
               onTap: () async {
-                final songs = await DbService.isar.songs
-                    .filter()
-                    .albumEqualTo(album.name)
-                    .findAll();
+                final songs = await AlbumKeyUtils.querySongsForAlbum(
+                  DbService.isar,
+                  albumName: album.name,
+                  albumArtist: album.artist,
+                );
                 if (songs.isNotEmpty) {
                   ref.read(playbackProvider.notifier).setPlaylist(
                         songs,
@@ -744,13 +772,19 @@ class _AlbumCardState extends ConsumerState<_AlbumCard> {
     }
 
     Future<void> onCardTap() async {
-      final songs = await DbService.isar.songs
-          .filter()
-          .albumEqualTo(album.name)
-          .findAll();
+      final songs = await AlbumKeyUtils.querySongsForAlbum(
+        DbService.isar,
+        albumName: album.name,
+        albumArtist: album.artist,
+      );
+      final displayArtist = AlbumKeyUtils.resolveAlbumDisplayArtist(
+        songs,
+        album.artist,
+      );
       ref.read(appNavigationProvider.notifier).showCollection(
             title: album.name,
-            subtitle: album.artist,
+            subtitle: displayArtist,
+            artist: displayArtist,
             art: album.artPath,
             songs: songs,
             highlightItem: NavItem.albums,

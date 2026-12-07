@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 
 enum NavItem {
@@ -32,6 +33,7 @@ class NavigationState {
   final NavItem? searchSourceTab;
   final String? collectionTitle;
   final String? collectionSubtitle;
+  final String? collectionArtist;
   final String? collectionArt;
   final String? collectionImageUrl;
   final List<String> collectionImages;
@@ -46,6 +48,7 @@ class NavigationState {
     this.searchSourceTab,
     this.collectionTitle,
     this.collectionSubtitle,
+    this.collectionArtist,
     this.collectionArt,
     this.collectionImageUrl,
     this.collectionImages = const [],
@@ -61,6 +64,7 @@ class NavigationState {
     NavItem? Function()? searchSourceTab,
     String? collectionTitle,
     String? collectionSubtitle,
+    String? collectionArtist,
     String? collectionArt,
     String? collectionImageUrl,
     List<String>? collectionImages,
@@ -79,6 +83,7 @@ class NavigationState {
           : this.searchSourceTab,
       collectionTitle: collectionTitle ?? this.collectionTitle,
       collectionSubtitle: collectionSubtitle ?? this.collectionSubtitle,
+      collectionArtist: collectionArtist ?? this.collectionArtist,
       collectionArt: collectionArt ?? this.collectionArt,
       collectionImageUrl: collectionImageUrl ?? this.collectionImageUrl,
       collectionImages: collectionImages ?? this.collectionImages,
@@ -134,6 +139,7 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
   void showCollection({
     required String title,
     String? subtitle,
+    String? artist,
     String? art,
     String? imageUrl,
     List<String>? images,
@@ -141,8 +147,17 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
     Playlist? playlist,
     NavItem? highlightItem,
   }) {
+    final resolvedArtist =
+        AlbumKeyUtils.cleanText(artist) ??
+        (highlightItem == NavItem.albums
+            ? AlbumKeyUtils.resolveAlbumDisplayArtist(songs, subtitle)
+            : null);
+
     if (state.activeItem == NavItem.collectionDetail &&
-        state.collectionTitle == title) {
+        state.collectionTitle == title &&
+        state.highlightItem == highlightItem &&
+        (resolvedArtist == null ||
+            AlbumKeyUtils.sameArtist(state.collectionArtist, resolvedArtist))) {
       state = state.copyWith(isPlayerExpanded: false);
       return;
     }
@@ -159,6 +174,7 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
       searchSourceTab: state.searchSourceTab,
       collectionTitle: title,
       collectionSubtitle: subtitle,
+      collectionArtist: resolvedArtist,
       collectionArt: art,
       collectionImageUrl: imageUrl,
       collectionImages: images ?? const [],
@@ -171,21 +187,29 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
 
   void updateActiveCollection({
     required String oldTitle,
+    String? oldArtist,
     required String newTitle,
     String? newSubtitle,
+    String? newArtist,
     String? newArt,
     bool clearArt = false,
     String? newImageUrl,
     List<String>? newImages,
     List<Song>? newSongs,
   }) {
-    if (state.activeItem == NavItem.collectionDetail && state.collectionTitle == oldTitle) {
+    final sameArtist = oldArtist == null ||
+        state.collectionArtist == null ||
+        AlbumKeyUtils.sameArtist(state.collectionArtist, oldArtist);
+    if (state.activeItem == NavItem.collectionDetail &&
+        state.collectionTitle == oldTitle &&
+        sameArtist) {
       state = NavigationState(
         activeItem: state.activeItem,
         highlightItem: state.highlightItem,
         searchSourceTab: state.searchSourceTab,
         collectionTitle: newTitle,
         collectionSubtitle: newSubtitle ?? state.collectionSubtitle,
+        collectionArtist: newArtist ?? newSubtitle ?? state.collectionArtist,
         collectionArt: clearArt ? null : (newArt ?? state.collectionArt),
         collectionImageUrl: newImageUrl ?? state.collectionImageUrl,
         collectionImages: newImages ?? state.collectionImages,
@@ -197,8 +221,13 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
     }
   }
 
-  void closeCollectionIfActive(String title) {
-    if (state.activeItem == NavItem.collectionDetail && state.collectionTitle == title) {
+  void closeCollectionIfActive(String title, {String? artist}) {
+    final sameArtist = artist == null ||
+        state.collectionArtist == null ||
+        AlbumKeyUtils.sameArtist(state.collectionArtist, artist);
+    if (state.activeItem == NavItem.collectionDetail &&
+        state.collectionTitle == title &&
+        sameArtist) {
       goBack();
     }
   }
@@ -233,6 +262,7 @@ class NavigationNotifier extends StateNotifier<NavigationState> {
       searchSourceTab: state.searchSourceTab,
       collectionTitle: state.collectionTitle,
       collectionSubtitle: state.collectionSubtitle,
+      collectionArtist: state.collectionArtist,
       collectionArt: state.collectionArt,
       collectionImageUrl: state.collectionImageUrl,
       collectionImages: state.collectionImages,

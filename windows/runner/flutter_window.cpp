@@ -63,14 +63,38 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_SYSCOMMAND &&
+      (wparam & 0xFFF0) == SC_MINIMIZE &&
+      TaskbarManager::GetInstance().IsHiddenFromTaskbar()) {
+    TaskbarManager::GetInstance().NotifyMinimizeRequested();
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);
     if (result) {
+      if ((message == WM_WINDOWPOSCHANGED ||
+           (message == WM_ACTIVATEAPP && wparam == FALSE)) &&
+          TaskbarManager::GetInstance().IsAlwaysOnTop()) {
+        TaskbarManager::GetInstance().ReassertAlwaysOnTop(
+            message == WM_ACTIVATEAPP);
+      }
       return *result;
     }
+  }
+
+  if (message == TaskbarManager::kTrayCallbackMessage) {
+    if (TaskbarManager::GetInstance().HandleTrayMessage(lparam)) {
+      return 0;
+    }
+  }
+
+  if (message == WM_TIMER &&
+      TaskbarManager::GetInstance().HandleTimer(wparam)) {
+    return 0;
   }
 
   if (message == TaskbarManager::GetTaskbarCreatedMessage()) {
@@ -88,6 +112,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_COMMAND:
       if (TaskbarManager::GetInstance().HandleCommand(wparam, lparam)) {
         return 0;
+      }
+      break;
+    case WM_WINDOWPOSCHANGED:
+      if (TaskbarManager::GetInstance().IsAlwaysOnTop()) {
+        TaskbarManager::GetInstance().ReassertAlwaysOnTop(false);
+      }
+      break;
+    case WM_ACTIVATEAPP:
+      if (wparam == FALSE && TaskbarManager::GetInstance().IsAlwaysOnTop()) {
+        TaskbarManager::GetInstance().ReassertAlwaysOnTop(true);
       }
       break;
     case WM_FONTCHANGE:

@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:looper_player/core/app_fonts.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/data/artist_album_bio_service.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/domain/release_date_utils.dart';
@@ -149,7 +150,15 @@ class _CollectionAboutSheetState extends ConsumerState<CollectionAboutSheet> {
         : ref.watch(
             libraryProvider.select(
               (l) => l.albums
-                  .where((a) => a.name == widget.album!.name)
+                  .where(
+                    (a) =>
+                        a.id == widget.album!.id ||
+                        (a.name == widget.album!.name &&
+                            AlbumKeyUtils.sameArtist(
+                              a.artist,
+                              widget.album!.artist,
+                            )),
+                  )
                   .firstOrNull,
             ),
           ) ??

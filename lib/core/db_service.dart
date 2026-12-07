@@ -1,5 +1,6 @@
 import 'package:isar/isar.dart';
 import 'package:path_provider/path_provider.dart';
+import '../features/library/data/album_key_utils.dart';
 import '../features/library/domain/models/models.dart';
 import 'logger_helper.dart';
 
@@ -27,6 +28,7 @@ class DbService {
         SavedQueueSchema,
         PlaybackHistoryEntrySchema,
       ], directory: dir.path, maxSizeMiB: 256);
+      await AlbumKeyUtils.reconcileAlbumsWithSongs(isar);
       LoggerHelper.write('DbService: Isar opened successfully.');
     } catch (e, stack) {
       LoggerHelper.write('DbService: Opening Isar failed!', e, stack);

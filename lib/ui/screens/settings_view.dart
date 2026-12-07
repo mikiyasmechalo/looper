@@ -392,6 +392,8 @@ class SettingsView extends ConsumerWidget {
           ] else if (category == SettingsCategory.desktop) ...[
             _buildDesktopSection(context, ref, settings, l10n),
             if (isDesktop)
+              _buildMiniPlayerSection(context, ref, settings, l10n),
+            if (isDesktop)
               _buildDiscordRpcSection(context, ref, settings, l10n),
           ] else if (category == SettingsCategory.scrobbling) ...[
             _buildScrobblingSection(context, ref, settings, l10n),
@@ -916,6 +918,60 @@ class SettingsView extends ConsumerWidget {
                   .updateShowTrayOnlyWhenMinimized(v);
               SystemTrayService.instance.syncTrayVisibility();
             },
+          ),
+        ),
+        if (Platform.isWindows)
+          _SearchItem(
+            category: 'Desktop & Window',
+            title: 'Show Tray Menu on Hover',
+            subtitle:
+                'Open the custom tray popup menu when hovering over the tray icon',
+            widget: _PremiumSwitchRow(
+              icon: LucideIcons.mousePointer,
+              title: 'Show Tray Menu on Hover',
+              subtitle:
+                  'Open the custom tray popup menu when hovering over the tray icon',
+              value: settings.showTrayMenuOnHover,
+              onChanged: (v) {
+                ref
+                    .read(settingsProvider.notifier)
+                    .updateShowTrayMenuOnHover(v);
+                WindowsTaskbarService.setShowTrayMenuOnHover(v);
+              },
+            ),
+          ),
+        _SearchItem(
+          category: 'Desktop & Window',
+          title: 'Mini Player Progress Bar',
+          subtitle: 'Show seekable progress bar in Standard Mini Player',
+          widget: _PremiumSwitchRow(
+            icon: LucideIcons.slidersHorizontal,
+            title: 'Mini Player Progress Bar',
+            subtitle: 'Show seekable progress bar in Standard Mini Player',
+            value: ref.watch(
+              miniPlayerSettingsProvider.select((s) => s.showStandardProgressBar),
+            ),
+            onChanged: (v) => ref
+                .read(miniPlayerSettingsProvider.notifier)
+                .setShowStandardProgressBar(v),
+          ),
+        ),
+        _SearchItem(
+          category: 'Desktop & Window',
+          title: 'Corner Widget Progress Bar',
+          subtitle:
+              'Show slim progress bar underneath the Corner Widget visualizer',
+          widget: _PremiumSwitchRow(
+            icon: LucideIcons.minus,
+            title: 'Corner Widget Progress Bar',
+            subtitle:
+                'Show slim progress bar underneath the Corner Widget visualizer',
+            value: ref.watch(
+              miniPlayerSettingsProvider.select((s) => s.showCornerProgressBar),
+            ),
+            onChanged: (v) => ref
+                .read(miniPlayerSettingsProvider.notifier)
+                .setShowCornerProgressBar(v),
           ),
         ),
         _SearchItem(
@@ -2110,8 +2166,52 @@ class SettingsView extends ConsumerWidget {
                 .updateShowTrayOnlyWhenMinimized(value);
             SystemTrayService.instance.syncTrayVisibility();
           },
-          isLast: false,
+          isLast: !Platform.isWindows,
         ),
+        if (Platform.isWindows) ...[
+          _PremiumSwitchRow(
+            icon: LucideIcons.mousePointer,
+            title: 'Show Tray Menu on Hover',
+            subtitle:
+                'Open the custom tray popup menu when hovering over the tray icon',
+            value: settings.showTrayMenuOnHover,
+            onChanged: (value) {
+              HapticFeedback.lightImpact();
+              ref
+                  .read(settingsProvider.notifier)
+                  .updateShowTrayMenuOnHover(value);
+              WindowsTaskbarService.setShowTrayMenuOnHover(value);
+            },
+            isLast: false,
+          ),
+          _PremiumSwitchRow(
+            icon: LucideIcons.mousePointerClick,
+            title: 'Windows Explorer Context Menu',
+            subtitle:
+                'Show "Play in Looper" and "Add to Looper Queue" in Windows right-click menus',
+            value: settings.enableWindowsFileAssociations,
+            onChanged: (value) {
+              HapticFeedback.lightImpact();
+              ref
+                  .read(settingsProvider.notifier)
+                  .updateEnableWindowsFileAssociations(value);
+            },
+            isLast: true,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildMiniPlayerSection(
+    BuildContext context,
+    WidgetRef ref,
+    AppSettings settings,
+    AppLocalizations l10n,
+  ) {
+    return _Section(
+      title: 'Mini Player',
+      children: [
         _PremiumDropdownRow<int>(
           icon: LucideIcons.minimize2,
           title: 'Default Mini Player Shortcut',
@@ -2149,23 +2249,38 @@ class SettingsView extends ConsumerWidget {
               WindowsTaskbarService.setHideFromTaskbarAndAltTab(value);
             }
           },
-          isLast: !Platform.isWindows,
+          isLast: false,
         ),
-        if (Platform.isWindows)
-          _PremiumSwitchRow(
-            icon: LucideIcons.mousePointerClick,
-            title: 'Windows Explorer Context Menu',
-            subtitle:
-                'Show "Play in Looper" and "Add to Looper Queue" in Windows right-click menus',
-            value: settings.enableWindowsFileAssociations,
-            onChanged: (value) {
-              HapticFeedback.lightImpact();
-              ref
-                  .read(settingsProvider.notifier)
-                  .updateEnableWindowsFileAssociations(value);
-            },
-            isLast: true,
+        _PremiumSwitchRow(
+          icon: LucideIcons.slidersHorizontal,
+          title: 'Mini Player Progress Bar',
+          subtitle: 'Show seekable progress bar in Standard Mini Player',
+          value: ref.watch(
+            miniPlayerSettingsProvider.select((s) => s.showStandardProgressBar),
           ),
+          onChanged: (value) {
+            HapticFeedback.lightImpact();
+            ref
+                .read(miniPlayerSettingsProvider.notifier)
+                .setShowStandardProgressBar(value);
+          },
+          isLast: false,
+        ),
+        _PremiumSwitchRow(
+          icon: LucideIcons.minus,
+          title: 'Corner Widget Progress Bar',
+          subtitle: 'Show slim progress bar underneath the Corner Widget visualizer',
+          value: ref.watch(
+            miniPlayerSettingsProvider.select((s) => s.showCornerProgressBar),
+          ),
+          onChanged: (value) {
+            HapticFeedback.lightImpact();
+            ref
+                .read(miniPlayerSettingsProvider.notifier)
+                .setShowCornerProgressBar(value);
+          },
+          isLast: true,
+        ),
       ],
     );
   }
@@ -2231,16 +2346,86 @@ class SettingsView extends ConsumerWidget {
           },
           isLast: false,
         ),
+        _PremiumDropdownRow<int>(
+          icon: LucideIcons.audioWaveform,
+          title: 'Visualizer Engine',
+          subtitle:
+              'Applies across Fullscreen Bottom, Seekbar, and both Mini Players',
+          value: settings.visualizerEngine.clamp(0, 1),
+          items: const [
+            DropdownMenuItem(value: 0, child: Text('Dynamic Spectrum (Default)')),
+            DropdownMenuItem(value: 1, child: Text('Softer Classic')),
+          ],
+          onChanged: (value) {
+            if (value != null) {
+              HapticFeedback.lightImpact();
+              ref
+                  .read(settingsProvider.notifier)
+                  .updateVisualizerEngine(value);
+            }
+          },
+          isLast: false,
+        ),
+        _PremiumDropdownRow<int>(
+          icon: LucideIcons.barChart3,
+          title: 'Visualizer Style',
+          subtitle:
+              'Visual shape for Fullscreen Bottom and Mini Players (Seekbar stays Bars)',
+          value: settings.visualizerRenderStyle.clamp(0, 2),
+          items: const [
+            DropdownMenuItem(value: 0, child: Text('Bars')),
+            DropdownMenuItem(value: 1, child: Text('Mirror')),
+            DropdownMenuItem(value: 2, child: Text('Wave')),
+          ],
+          onChanged: (value) {
+            if (value != null) {
+              HapticFeedback.lightImpact();
+              ref
+                  .read(settingsProvider.notifier)
+                  .updateVisualizerRenderStyle(value);
+            }
+          },
+          isLast: false,
+        ),
+        if (settings.visualizerEngine == 0)
+          _PremiumSwitchRow(
+            icon: LucideIcons.sparkles,
+            title: 'Deep Spectrum Floor (-80 dB)',
+            subtitle:
+                'Reveal ultra-quiet details down to -80 dB (Off keeps -60 dB clean baseline)',
+            value: settings.visualizerFullSpectrum,
+            onChanged: (value) {
+              HapticFeedback.lightImpact();
+              ref
+                  .read(settingsProvider.notifier)
+                  .updateVisualizerFullSpectrum(value);
+            },
+            isLast: false,
+          ),
+        _PremiumSwitchRow(
+          icon: LucideIcons.palette,
+          title: 'Visualizer Artwork Gradient',
+          subtitle:
+              'Two-tone lightness-lifted gradient with B&W cover protection',
+          value: settings.visualizerUseGradientPalette,
+          onChanged: (value) {
+            HapticFeedback.lightImpact();
+            ref
+                .read(settingsProvider.notifier)
+                .updateVisualizerUseGradientPalette(value);
+          },
+          isLast: false,
+        ),
         if (settings.fullscreenVisualizerEnabled)
           _PremiumDropdownRow<int>(
             icon: LucideIcons.sliders,
-            title: 'Visualizer Density',
-            subtitle: 'Select the visualizer bar count and detail level',
+            title: 'Bottom Visualizer Density',
+            subtitle: 'Select the bar count for Fullscreen Bottom Visualizer',
             value: settings.fullscreenVisualizerDensity.clamp(0, 3),
             items: const [
               DropdownMenuItem(value: 0, child: Text('Classic (64 bars)')),
-              DropdownMenuItem(value: 1, child: Text('Balanced (96 bars)')),
-              DropdownMenuItem(value: 2, child: Text('Dense (128 bars) [Default]')),
+              DropdownMenuItem(value: 1, child: Text('Balanced (96 bars) [Default]')),
+              DropdownMenuItem(value: 2, child: Text('Dense (128 bars)')),
               DropdownMenuItem(value: 3, child: Text('Ultra-Fine (160 bars)')),
             ],
             onChanged: (value) {

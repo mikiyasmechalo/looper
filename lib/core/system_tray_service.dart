@@ -11,6 +11,7 @@ import 'logger_helper.dart';
 import 'db_service.dart';
 import 'single_instance_service.dart';
 import 'window_state_service.dart';
+import 'windows_taskbar_service.dart';
 import '../features/library/domain/models/models.dart';
 
 /// Manages the desktop system tray icon and the "minimize to tray" behavior.
@@ -55,6 +56,18 @@ class SystemTrayService {
     if (_trayActive || !isSupported) return;
 
     try {
+      if (Platform.isWindows) {
+        _trayActive = await WindowsTaskbarService.createNativeTray(
+          iconPath: 'assets/tray_icon.ico',
+          tooltip: 'Looper',
+        );
+        final settings = await DbService.isar.appSettings.get(0);
+        await WindowsTaskbarService.setShowTrayMenuOnHover(
+          settings?.showTrayMenuOnHover ?? false,
+        );
+        return;
+      }
+
       await _systemTray.initSystemTray(
         iconPath: Platform.isWindows
             ? 'assets/tray_icon.ico'
@@ -65,17 +78,9 @@ class SystemTrayService {
 
       _systemTray.registerSystemTrayEventHandler((eventName) {
         if (eventName == kSystemTrayEventClick) {
-          if (Platform.isWindows) {
-            restoreFromTray();
-          } else {
-            _systemTray.popUpContextMenu();
-          }
+          _systemTray.popUpContextMenu();
         } else if (eventName == kSystemTrayEventRightClick) {
-          if (Platform.isWindows) {
-            _systemTray.popUpContextMenu();
-          } else {
-            restoreFromTray();
-          }
+          restoreFromTray();
         }
       });
 
@@ -99,9 +104,35 @@ class SystemTrayService {
     }
   }
 
+  Future<void> toggleShowHideFromTray() async {
+    if (!isSupported) return;
+    bool shouldShow = _isMinimizedToTray;
+    if (!shouldShow) {
+      try {
+        shouldShow =
+            !(await windowManager.isVisible()) ||
+            (await windowManager.isMinimized());
+      } catch (_) {
+        shouldShow = true;
+      }
+    }
+    if (shouldShow) {
+      await restoreFromTray();
+    } else {
+      await minimizeToTray();
+    }
+  }
+
+  Future<void> quitFromTray() async => _quit();
+
   Future<void> _destroyTray() async {
     if (!_trayActive) return;
     try {
+      if (Platform.isWindows) {
+        await WindowsTaskbarService.destroyNativeTray();
+        _trayActive = false;
+        return;
+      }
       await _systemTray.destroy();
       _trayActive = false;
     } catch (e, s) {
@@ -115,6 +146,11 @@ class SystemTrayService {
       _isMinimizedToTray = true;
       WindowStateService.instance.setMinimized(true);
       await _createTray();
+      try {
+        if (await windowManager.isMinimized()) {
+          await windowManager.restore();
+        }
+      } catch (_) {}
       await windowManager.hide();
     } catch (e, s) {
       LoggerHelper.write('Failed to minimize to tray', e, s);
@@ -127,7 +163,22 @@ class SystemTrayService {
       _isMinimizedToTray = false;
       WindowStateService.instance.setMinimized(false);
       await windowManager.show();
+      if (await windowManager.isMinimized()) {
+        await windowManager.restore();
+      }
       await windowManager.focus();
+
+      final pType = WindowStateService.instance.currentState.playerType;
+      if (Platform.isWindows &&
+          (pType == 'miniPlayer' || pType == 'cornerWidget')) {
+        final miniMap = await WindowStateService.loadMiniSettings();
+        final alwaysOnTop = (miniMap['alwaysOnTop'] as bool?) ?? true;
+        final hideFromTaskbar = (miniMap['hideFromTaskbar'] as bool?) ?? false;
+        await WindowsTaskbarService.setMiniPlayerWindowMode(true);
+        await WindowsTaskbarService.setAlwaysOnTop(alwaysOnTop);
+        await WindowsTaskbarService.setHideFromTaskbarAndAltTab(hideFromTaskbar);
+      }
+
       final settings = await DbService.isar.appSettings.get(0);
       final showOnlyWhenMinimized = settings?.showTrayOnlyWhenMinimized ?? true;
       if (showOnlyWhenMinimized) {
@@ -287,12 +338,19 @@ class _TrayWindowListener extends WindowListener {
   @override
   Future<void> onWindowMinimize() async {
     bool minimizeToTraySetting = false;
+    bool hideMiniFromTaskbar = false;
     try {
       final settings = await DbService.isar.appSettings.get(0);
       minimizeToTraySetting = settings?.minimizeToTray ?? false;
+
+      final pType = WindowStateService.instance.currentState.playerType;
+      if (pType == 'miniPlayer' || pType == 'cornerWidget') {
+        final miniMap = await WindowStateService.loadMiniSettings();
+        hideMiniFromTaskbar = (miniMap['hideFromTaskbar'] as bool?) ?? false;
+      }
     } catch (_) {}
 
-    if (minimizeToTraySetting) {
+    if (minimizeToTraySetting || hideMiniFromTaskbar) {
       await _service.minimizeToTray();
     } else {
       // Normal minimize to taskbar: window is on taskbar, NOT minimized to tray.

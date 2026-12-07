@@ -15,6 +15,7 @@ import 'package:looper_player/ui/widgets/collection_options_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/playlist_options_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/standard_play_shuffle_bar.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/data/artist_album_bio_service.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/domain/release_date_utils.dart';
@@ -388,7 +389,14 @@ class CollectionDetailView extends ConsumerWidget {
     if (effectiveSubtitle == l10n.artists) {
       return '${collectionSongs.length} ${l10n.songs}$durationPart';
     }
-    return '$effectiveSubtitle$releasePart · ${collectionSongs.length} ${l10n.songs}$durationPart';
+    final displaySubtitle = isArtistCollection
+        ? effectiveSubtitle
+        : (AlbumKeyUtils.resolveAlbumDisplayArtist(
+                collectionSongs,
+                nav.collectionArtist ?? effectiveSubtitle,
+              ) ??
+              effectiveSubtitle);
+    return '$displaySubtitle$releasePart · ${collectionSongs.length} ${l10n.songs}$durationPart';
   }
 
   Widget _buildArt(
@@ -534,10 +542,25 @@ class CollectionDetailView extends ConsumerWidget {
         subtitleToRender != l10n.genre &&
         subtitleToRender?.toLowerCase() != 'genre';
 
+    final resolvedAlbumArtist = isAlbumCollection
+        ? (AlbumKeyUtils.resolveAlbumDisplayArtist(
+                songsToRender,
+                ref.read(appNavigationProvider).collectionArtist ??
+                    subtitleToRender,
+              ) ??
+              subtitleToRender)
+        : subtitleToRender;
+
     final reactiveAlbum = isAlbumCollection
         ? ref.watch(
             libraryProvider.select(
-              (l) => l.albums.where((a) => a.name == titleToRender).firstOrNull,
+              (l) => l.albums
+                  .where(
+                    (a) =>
+                        a.name == titleToRender &&
+                        AlbumKeyUtils.sameArtist(a.artist, resolvedAlbumArtist),
+                  )
+                  .firstOrNull,
             ),
           )
         : null;
@@ -549,7 +572,11 @@ class CollectionDetailView extends ConsumerWidget {
       Future.microtask(
         () => ref
             .read(artistAlbumBioServiceProvider)
-            .probeAndPersistAlbumReleaseDate(titleToRender, songsToRender),
+            .probeAndPersistAlbumReleaseDate(
+              titleToRender,
+              songsToRender,
+              albumArtist: resolvedAlbumArtist,
+            ),
       );
     }
 
@@ -566,14 +593,15 @@ class CollectionDetailView extends ConsumerWidget {
         : null;
 
     Future<Album> resolveAlbum() async {
-      final existingAlbum = await DbService.isar.albums
-          .filter()
-          .nameEqualTo(titleToRender)
-          .findFirst();
+      final existingAlbum = await AlbumKeyUtils.findAlbum(
+        DbService.isar,
+        albumName: titleToRender,
+        albumArtist: resolvedAlbumArtist,
+      );
       return existingAlbum ??
           (Album()
             ..name = titleToRender
-            ..artist = subtitleToRender
+            ..artist = resolvedAlbumArtist
             ..artPath = artPathToRender ?? activeArtworkPath
             ..year = firstSongYear
             ..dateAdded = DateTime.now());
@@ -647,7 +675,16 @@ class CollectionDetailView extends ConsumerWidget {
                   final bool isFav;
                   if (isAlbumCollection) {
                     final album = ref.watch(libraryProvider.select((l) =>
-                        l.albums.where((a) => a.name == titleToRender).firstOrNull));
+                        l.albums
+                            .where(
+                              (a) =>
+                                  a.name == titleToRender &&
+                                  AlbumKeyUtils.sameArtist(
+                                    a.artist,
+                                    resolvedAlbumArtist,
+                                  ),
+                            )
+                            .firstOrNull));
                     isFav = album?.isFavorite ?? false;
                   } else {
                     final artist = ref.watch(libraryProvider.select((l) =>
@@ -663,7 +700,14 @@ class CollectionDetailView extends ConsumerWidget {
                         final album = ref
                             .read(libraryProvider)
                             .albums
-                            .where((a) => a.name == titleToRender)
+                            .where(
+                              (a) =>
+                                  a.name == titleToRender &&
+                                  AlbumKeyUtils.sameArtist(
+                                    a.artist,
+                                    resolvedAlbumArtist,
+                                  ),
+                            )
                             .firstOrNull;
                         if (album != null) {
                           final willBeFav = !album.isFavorite;
@@ -729,15 +773,23 @@ class CollectionDetailView extends ConsumerWidget {
                   } else {
                     final artist = await resolveArtist();
                     if (!context.mounted) return;
-                    final albumNames = songsToRender
-                        .map((s) => s.album)
-                        .whereType<String>()
-                        .where((a) => a.isNotEmpty)
+                    final albumKeys = songsToRender
+                        .where((s) => s.album != null && s.album!.isNotEmpty)
+                        .map(
+                          (s) => AlbumKeyUtils.albumGroupKey(
+                            s.album!,
+                            AlbumKeyUtils.songAlbumOwner(s),
+                          ),
+                        )
                         .toSet();
                     final albums = ref
                         .read(libraryProvider)
                         .albums
-                        .where((a) => albumNames.contains(a.name))
+                        .where(
+                          (a) => albumKeys.contains(
+                            AlbumKeyUtils.albumGroupKey(a.name, a.artist),
+                          ),
+                        )
                         .toList();
                     showArtistAboutSheet(
                       context,

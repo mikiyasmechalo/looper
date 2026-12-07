@@ -123,8 +123,11 @@ void main(List<String> args) async {
           final alwaysOnTop = loadedMiniSettings.alwaysOnTop;
           final hideFromTaskbar = loadedMiniSettings.hideFromTaskbar;
 
+          final miniHeight =
+              loadedMiniSettings.showStandardProgressBar ? 420.0 : 380.0;
+
           WindowOptions windowOptions = WindowOptions(
-            size: const Size(300, 420),
+            size: Size(300, miniHeight),
             center: !hasSaved,
             skipTaskbar: hideFromTaskbar,
             titleBarStyle: TitleBarStyle.hidden,
@@ -134,18 +137,20 @@ void main(List<String> args) async {
           await windowManager.waitUntilReadyToShow(windowOptions, () async {
             await windowManager.setMinimumSize(const Size(0, 0));
             await windowManager.setAsFrameless();
+            await windowManager.setResizable(false);
             await windowManager.setMaximizable(false);
             await windowManager.setHasShadow(false);
+            await WindowsTaskbarService.setMiniPlayerWindowMode(true);
             if (Platform.isWindows) {
               try {
                 await Window.setEffect(effect: WindowEffect.transparent);
               } catch (_) {}
             }
-            await windowManager.setSize(const Size(300, 420));
+            await windowManager.setSize(Size(300, miniHeight));
             if (hasSaved) {
               await windowManager.setPosition(Offset(rawX!, rawY!));
             }
-            await windowManager.setAlwaysOnTop(alwaysOnTop);
+            await WindowsTaskbarService.setAlwaysOnTop(alwaysOnTop);
             if (hideFromTaskbar) {
               await WindowsTaskbarService.setHideFromTaskbarAndAltTab(true);
             }
@@ -170,8 +175,10 @@ void main(List<String> args) async {
           await windowManager.waitUntilReadyToShow(windowOptions, () async {
             await windowManager.setMinimumSize(const Size(0, 0));
             await windowManager.setAsFrameless();
+            await windowManager.setResizable(false);
             await windowManager.setMaximizable(false);
             await windowManager.setHasShadow(false);
+            await WindowsTaskbarService.setMiniPlayerWindowMode(true);
             if (Platform.isWindows) {
               try {
                 await Window.setEffect(effect: WindowEffect.transparent);
@@ -181,7 +188,7 @@ void main(List<String> args) async {
             if (hasSaved) {
               await windowManager.setPosition(Offset(rawX!, rawY!));
             }
-            await windowManager.setAlwaysOnTop(alwaysOnTop);
+            await WindowsTaskbarService.setAlwaysOnTop(alwaysOnTop);
             if (hideFromTaskbar) {
               await WindowsTaskbarService.setHideFromTaskbarAndAltTab(true);
             }

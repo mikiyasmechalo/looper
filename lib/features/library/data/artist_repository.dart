@@ -256,6 +256,18 @@ class ArtistRepository {
         ];
       }
       await DbService.isar.artists.put(targetArtist);
+
+      // Update any Album.artist references matching the renamed artist
+      final matchingAlbums = await DbService.isar.albums
+          .filter()
+          .artistEqualTo(oldName, caseSensitive: false)
+          .findAll();
+      if (matchingAlbums.isNotEmpty) {
+        for (final album in matchingAlbums) {
+          album.artist = cleanNewName;
+        }
+        await DbService.isar.albums.putAll(matchingAlbums);
+      }
     });
 
     UiUtils.evictArtworkCache([savedImagePath, artist.artistImageUrl]);

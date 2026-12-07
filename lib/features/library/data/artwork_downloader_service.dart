@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../../../core/db_service.dart';
 import '../domain/models/models.dart';
+import 'album_key_utils.dart';
 import 'package:isar/isar.dart';
 
 class ArtworkDownloaderService {
@@ -123,10 +124,12 @@ class ArtworkDownloaderService {
 
             // Also update associated album
             if (song.album != null) {
-              final album = await DbService.isar.albums
-                  .filter()
-                  .nameEqualTo(song.album!)
-                  .findFirst();
+              final ownerArtist = AlbumKeyUtils.songAlbumOwner(song);
+              final album = await AlbumKeyUtils.findAlbum(
+                DbService.isar,
+                albumName: song.album!,
+                albumArtist: ownerArtist,
+              );
               if (album != null && (album.artPath == null || album.artPath!.isEmpty)) {
                 album.artPath = artPath;
                 await DbService.isar.albums.put(album);

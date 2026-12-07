@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 import 'package:window_manager/window_manager.dart';
+import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/ui_utils.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,7 +19,6 @@ import 'premium_progress_bar.dart';
 import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/core/system_tray_service.dart';
-import 'looper_dropdown.dart';
 import 'volume_scroll_listener.dart';
 
 class PlayerBar extends ConsumerWidget {
@@ -885,79 +886,319 @@ class _BouncyTapState extends State<_BouncyTap>
 // ─── Mini-Player Mode picker button ──────────────────────────────────────────
 
 /// Button shown at the far right of the player bar on desktop. Opens a small
-/// popup menu that lets the user switch to either mini-player mode.
-class _MiniPlayerMenuButton extends ConsumerWidget {
+/// Circular button that opens a Looper-styled frosted glass menu to switch
+/// between Mini Player modes or minimize directly to tray.
+class _MiniPlayerMenuButton extends ConsumerStatefulWidget {
   final double? size;
   final double? iconSize;
 
   const _MiniPlayerMenuButton({this.size, this.iconSize});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_MiniPlayerMenuButton> createState() =>
+      _MiniPlayerMenuButtonState();
+}
+
+class _MiniPlayerMenuButtonState extends ConsumerState<_MiniPlayerMenuButton>
+    with SingleTickerProviderStateMixin {
+  final OverlayPortalController _overlayController = OverlayPortalController();
+  final LayerLink _layerLink = LayerLink();
+  late final AnimationController _animationController;
+  late final Animation<double> _scaleAnimation;
+  late final Animation<double> _fadeAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _animationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      reverseDuration: const Duration(milliseconds: 130),
+    );
+    _scaleAnimation = Tween<double>(begin: 0.92, end: 1.0).animate(
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOutCubic),
+    );
+    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  void _toggle() {
+    if (_overlayController.isShowing) {
+      _close();
+    } else {
+      _overlayController.show();
+      _animationController.forward(from: 0.0);
+      setState(() {});
+    }
+  }
+
+  Future<void> _close() async {
+    await _animationController.reverse();
+    if (mounted && _overlayController.isShowing) {
+      _overlayController.hide();
+      setState(() {});
+    }
+  }
+
+  Future<void> _selectAction(Future<void> Function() action) async {
+    if (_overlayController.isShowing) {
+      _overlayController.hide();
+      _animationController.reset();
+      if (mounted) setState(() {});
+    }
+    await action();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final mode = ref.watch(miniPlayerModeProvider);
+    final settings = ref.watch(settingsProvider);
     final colorScheme = Theme.of(context).colorScheme;
     final isActive = mode != MiniPlayerMode.none;
     final service = ref.read(miniPlayerOverlayServiceProvider);
+    final isDynamic = settings.enableDynamicTheming;
+    final useBlur =
+        (settings.enableDynamicTheming || settings.keepBackgroundGradient) &&
+        !settings.disableBlur &&
+        !settings.isBatterySaverActive;
 
-    return LooperDropdown<String>(
-      value: null,
-      menuAlignment: Alignment.topRight,
-      width: 175,
-      items: [
-        LooperDropdownItem(
-          value: 'mini_player',
-          icon: LucideIcons.minus,
-          label: Text(
-            'Mini Player',
-            style: TextStyle(
-              color: mode == MiniPlayerMode.miniPlayer
-                  ? colorScheme.primary
-                  : Colors.white,
-              fontSize: 13,
+    return OverlayPortal(
+      controller: _overlayController,
+      overlayChildBuilder: (context) {
+        final menuBg = Color.alphaBlend(
+          colorScheme.primary.withValues(alpha: isDynamic ? 0.11 : 0.03),
+          colorScheme.surfaceContainer.withValues(alpha: useBlur ? 0.78 : 0.96),
+        );
+        final borderRadius = BorderRadius.circular(20);
+        final cardDecoration = BoxDecoration(
+          color: menuBg,
+          borderRadius: borderRadius,
+          border: Border.all(
+            color: Colors.white.withValues(alpha: useBlur ? 0.12 : 0.09),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.48),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        );
+
+        final menuContent = Material(
+          color: Colors.transparent,
+          child: SizedBox(
+            width: 196,
+            child: Padding(
+              padding: const EdgeInsets.all(7),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _MiniPlayerPopoverItem(
+                    icon: LucideIcons.minimize2,
+                    label: 'Mini Player',
+                    isActive: mode == MiniPlayerMode.miniPlayer,
+                    primaryColor: colorScheme.primary,
+                    onTap: () => _selectAction(service.enterMiniPlayerMode),
+                  ),
+                  const SizedBox(height: 3),
+                  _MiniPlayerPopoverItem(
+                    icon: LucideIcons.layoutGrid,
+                    label: 'Corner Widget',
+                    isActive: mode == MiniPlayerMode.cornerWidget,
+                    primaryColor: colorScheme.primary,
+                    onTap: () => _selectAction(service.enterCornerWidgetMode),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 5,
+                    ),
+                    child: Container(
+                      height: 1,
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                  _MiniPlayerPopoverItem(
+                    icon: LucideIcons.panelTop,
+                    label: 'Minimize to Tray',
+                    isActive: false,
+                    primaryColor: colorScheme.primary,
+                    onTap: () => _selectAction(
+                      SystemTrayService.instance.minimizeToTray,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        LooperDropdownItem(
-          value: 'corner',
-          icon: LucideIcons.layoutGrid,
-          label: Text(
-            'Corner Widget',
-            style: TextStyle(
-              color: mode == MiniPlayerMode.cornerWidget
-                  ? colorScheme.primary
-                  : Colors.white,
-              fontSize: 13,
+        );
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _close,
+                onSecondaryTap: _close,
+                child: const SizedBox.expand(),
+              ),
             ),
-          ),
-        ),
-        const LooperDropdownItem(
-          value: 'minimize_tray',
-          icon: LucideIcons.panelTop,
-          label: Text(
-            'Minimize to Tray',
-            style: TextStyle(color: Colors.white, fontSize: 13),
-          ),
-        ),
-      ],
-      onChanged: (result) async {
-        if (result == null) return;
-        if (result == 'mini_player') {
-          await service.enterMiniPlayerMode();
-        } else if (result == 'corner') {
-          await service.enterCornerWidgetMode();
-        } else if (result == 'minimize_tray') {
-          await SystemTrayService.instance.minimizeToTray();
-        }
-      },
-      customTrigger: (ctx, isOpen) {
-        return _MiniPlayerTrigger(
-          size: size ?? 34,
-          iconSize: iconSize ?? 16,
-          isOpen: isOpen,
-          isActive: isActive,
-          primaryColor: colorScheme.primary,
+            CompositedTransformFollower(
+              link: _layerLink,
+              showWhenUnlinked: false,
+              targetAnchor: Alignment.topRight,
+              followerAnchor: Alignment.bottomRight,
+              offset: const Offset(0, -10),
+              child: FadeTransition(
+                opacity: _fadeAnimation,
+                child: ScaleTransition(
+                  scale: _scaleAnimation,
+                  alignment: Alignment.bottomRight,
+                  child: useBlur
+                      ? ClipRRect(
+                          borderRadius: borderRadius,
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                            child: DecoratedBox(
+                              decoration: cardDecoration,
+                              child: menuContent,
+                            ),
+                          ),
+                        )
+                      : DecoratedBox(
+                          decoration: cardDecoration,
+                          child: menuContent,
+                        ),
+                ),
+              ),
+            ),
+          ],
         );
       },
+      child: CompositedTransformTarget(
+        link: _layerLink,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _toggle,
+          child: _MiniPlayerTrigger(
+            size: widget.size ?? 34,
+            iconSize: widget.iconSize ?? 16,
+            isOpen: _overlayController.isShowing,
+            isActive: isActive,
+            primaryColor: colorScheme.primary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniPlayerPopoverItem extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final bool isActive;
+  final Color primaryColor;
+  final VoidCallback onTap;
+
+  const _MiniPlayerPopoverItem({
+    required this.icon,
+    required this.label,
+    required this.isActive,
+    required this.primaryColor,
+    required this.onTap,
+  });
+
+  @override
+  State<_MiniPlayerPopoverItem> createState() => _MiniPlayerPopoverItemState();
+}
+
+class _MiniPlayerPopoverItemState extends State<_MiniPlayerPopoverItem> {
+  bool _isHovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.isActive;
+    final hovered = _isHovered;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 130),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          decoration: BoxDecoration(
+            color: active
+                ? widget.primaryColor.withValues(alpha: 0.16)
+                : (hovered
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.transparent),
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: active
+                      ? widget.primaryColor.withValues(alpha: 0.24)
+                      : Colors.white.withValues(alpha: hovered ? 0.12 : 0.07),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  widget.icon,
+                  size: 14,
+                  color: active
+                      ? widget.primaryColor
+                      : (hovered ? Colors.white : Colors.white70),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppFonts.jostStyle(
+                    fontSize: 13,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: active
+                        ? Colors.white
+                        : (hovered
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.88)),
+                  ),
+                ),
+              ),
+              if (active)
+                Container(
+                  width: 6,
+                  height: 6,
+                  margin: const EdgeInsets.only(left: 6, right: 2),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: widget.primaryColor,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

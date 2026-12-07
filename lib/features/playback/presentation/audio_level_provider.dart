@@ -1,88 +1,144 @@
 // ============================================================================
-// Provides REAL, live spectrum data driven by mpv_audio_kit's own DSP tap
-// (`PlayerStream.fft`), so the seekbar visualizer dances with the actual
-// frequency content of the song instead of a synthetic pulse.
-//
-// The original plan (mpv `af add lavfi=[label=...:graph=[in]astats...[out]]`
-// + polling `af-metadata/<label>`) is intentionally NOT used: mpv_audio_kit
-// guards `sendRawCommand(['af', ...])` / `setRawProperty('af', ...)` and
-// rejects them, because the typed `AudioEffects` bundle owns mpv's `af`
-// property. The package instead exposes a first-class, listener-gated
-// real-time DSP tap — `PlayerStream.fft` (log-spaced band magnitudes, already
-// normalised to 0..1 with asymmetric attack/release smoothing) and
-// `PlayerStream.pcm` (raw post-DSP samples) — which is exactly the signal this
-// visualizer needs, with no filter bookkeeping on our side.
-//
-// The fft stream is lazy: it arms the native tap on first listen and tears
-// down on last cancel. The provider is autoDispose, so the tap only costs CPU
-// while the visualizer is actually on screen.
+// Provides live FFT + downsampled spectrum snapshots driven by mpv_audio_kit's
+// DSP tap (`PlayerStream.fft`), keeping memory allocations bounded to a single
+// auto-disposed listener while a visualizer is visible on screen.
 // ============================================================================
 
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 import 'package:looper_player/core/window_state_service.dart';
+import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 
 import 'playback_notifier.dart';
 
-/// Number of buckets the raw FFT bands are downsampled to before being
-/// published. Cheap to copy on every tick.
-const _kBucketCount = 48;
+const int _kSoftBucketCount = 48;
 
-/// Current per-bucket frequency magnitudes (0..1), index 0 = lowest band.
-/// Updated from mpv's live FFT tap (~30-50 fps while audio flows).
-final spectrumProvider =
-    StateNotifierProvider.autoDispose<SpectrumLevelNotifier, List<double>>(
-  (ref) => SpectrumLevelNotifier(ref),
+/// Immutable spectrum snapshot carrying both full-resolution FFT bins (for
+/// log-band peak & sub-bin interpolation) and downsampled 48-bucket values
+/// (for the Softer Classic fallback).
+class SpectrumFrameSnapshot {
+  final Float32List bins;
+  final Float32List softBuckets;
+  final int sampleRate;
+  final int fftSize;
+  final double minDb;
+  final double maxDb;
+  final double volumeGain;
+
+  const SpectrumFrameSnapshot({
+    required this.bins,
+    required this.softBuckets,
+    required this.sampleRate,
+    required this.fftSize,
+    required this.minDb,
+    required this.maxDb,
+    required this.volumeGain,
+  });
+
+  static final SpectrumFrameSnapshot empty = SpectrumFrameSnapshot(
+    bins: Float32List(0),
+    softBuckets: Float32List(0),
+    sampleRate: 48000,
+    fftSize: 4096,
+    minDb: -80.0,
+    maxDb: -6.0,
+    volumeGain: 1.0,
+  );
+}
+
+/// Primary live FFT stream shared by all consolidated visualizers.
+final spectrumFrameProvider = StateNotifierProvider.autoDispose<
+  SpectrumFrameNotifier,
+  SpectrumFrameSnapshot
+>((ref) => SpectrumFrameNotifier(ref));
+
+/// Backwards-compatible 48-bucket view derived from [spectrumFrameProvider].
+final spectrumProvider = Provider.autoDispose<List<double>>(
+  (ref) => ref.watch(spectrumFrameProvider.select((s) => s.softBuckets)),
 );
 
-class SpectrumLevelNotifier extends StateNotifier<List<double>> {
-  SpectrumLevelNotifier(this._ref) : super(const []) {
+class SpectrumFrameNotifier extends StateNotifier<SpectrumFrameSnapshot> {
+  SpectrumFrameNotifier(this._ref) : super(SpectrumFrameSnapshot.empty) {
     _setup();
     _playbackSub = _ref.listen<PlaybackState>(playbackProvider, (prev, next) {
       if (prev?.isPlaying != next.isPlaying) {
         if (!next.isPlaying) {
-          state = const [];
+          state = SpectrumFrameSnapshot.empty;
         } else {
           _ensureActive();
         }
       }
     });
-    _minimizedSub = _ref.listen<bool>(isWindowMinimizedProvider, (prev, isMinimized) {
+    _minimizedSub = _ref.listen<bool>(isWindowMinimizedProvider, (
+      prev,
+      isMinimized,
+    ) {
       if (isMinimized) {
         _fftSub?.cancel();
         _fftSub = null;
-        if (state.isNotEmpty) state = const [];
-      } else {
-        final playbackState = _ref.read(playbackProvider);
-        if (playbackState.isPlaying) {
-          _ensureActive();
+        if (state.bins.isNotEmpty || state.softBuckets.isNotEmpty) {
+          state = SpectrumFrameSnapshot.empty;
         }
+      } else if (_ref.read(playbackProvider).isPlaying) {
+        _ensureActive();
       }
     });
+    _engineSub = _ref.listen<int>(
+      settingsProvider.select((s) => s.visualizerEngine),
+      (prev, next) {
+        if (prev != next) {
+          _configurePlayerSpectrum();
+        }
+      },
+    );
   }
 
   final Ref _ref;
   StreamSubscription<FftFrame>? _fftSub;
   ProviderSubscription<PlaybackState>? _playbackSub;
   ProviderSubscription<bool>? _minimizedSub;
+  ProviderSubscription<int>? _engineSub;
+
+  ({int fftSize, double minDb, double maxDb}) _currentDspConfig() {
+    final engine = _ref.read(
+      settingsProvider.select((s) => s.visualizerEngine),
+    );
+    // Dynamic Spectrum mode uses 4096-pt FFT (~11.7 Hz/bin @ 48 kHz) over [-80, -6] dB
+    // so both -60 dB standard and -80 dB full-spectrum modes resolve cleanly
+    // without running a second FFT or external ffmpeg decoder.
+    if (engine == 0) {
+      return (fftSize: 4096, minDb: -80.0, maxDb: -6.0);
+    }
+    return (fftSize: 2048, minDb: -100.0, maxDb: -30.0);
+  }
+
+  Future<void> _configurePlayerSpectrum() async {
+    try {
+      final player = _ref.read(playbackProvider.notifier).player;
+      final cfg = _currentDspConfig();
+      await player.updateSpectrum(
+        (s) => s.copyWith(
+          fftSize: cfg.fftSize,
+          minDb: cfg.minDb,
+          maxDb: cfg.maxDb,
+          emitInterval: const Duration(milliseconds: 33),
+        ),
+      );
+    } catch (_) {}
+  }
 
   Future<void> _setup() async {
     if (_ref.read(isWindowMinimizedProvider)) return;
     try {
       final player = _ref.read(playbackProvider.notifier).player;
-      // 30 fps (33 ms) provides ultra-smooth motion while reducing CPU overhead
-      // by ~40% compared to 20ms polling.
-      await player.updateSpectrum(
-        (s) => s.copyWith(emitInterval: const Duration(milliseconds: 33)),
-      );
+      await _configurePlayerSpectrum();
       await _fftSub?.cancel();
       _fftSub = player.stream.fft.listen(_onFrame);
-    } catch (_) {
-      // Player not ready yet, or the platform doesn't expose the tap — the
-      // visualizer just stays static rather than crashing playback.
-    }
+    } catch (_) {}
   }
 
   Future<void> _ensureActive() async {
@@ -90,12 +146,7 @@ class SpectrumLevelNotifier extends StateNotifier<List<double>> {
     if (_fftSub == null) {
       await _setup();
     } else {
-      try {
-        final player = _ref.read(playbackProvider.notifier).player;
-        await player.updateSpectrum(
-          (s) => s.copyWith(emitInterval: const Duration(milliseconds: 33)),
-        );
-      } catch (_) {}
+      await _configurePlayerSpectrum();
     }
   }
 
@@ -103,45 +154,70 @@ class SpectrumLevelNotifier extends StateNotifier<List<double>> {
     if (_ref.read(isWindowMinimizedProvider)) {
       _fftSub?.cancel();
       _fftSub = null;
-      if (state.isNotEmpty) state = const [];
+      if (state.bins.isNotEmpty || state.softBuckets.isNotEmpty) {
+        state = SpectrumFrameSnapshot.empty;
+      }
       return;
     }
+
     final playbackState = _ref.read(playbackProvider);
     if (!playbackState.isPlaying) {
-      if (state.isNotEmpty) state = const [];
+      if (state.bins.isNotEmpty || state.softBuckets.isNotEmpty) {
+        state = SpectrumFrameSnapshot.empty;
+      }
       return;
     }
 
     final bands = frame.bands;
-    if (bands.isEmpty) return;
+    final bins = frame.bins;
+    if (bands.isEmpty && bins.isEmpty) return;
 
     final volume = playbackState.volume.clamp(0.0, 1.0);
-    final effectiveVol = volume > 0.001 ? volume : 0.001;
-    final targetVolScale = 0.40 + 0.50 * volume; // 0.40 at vol=0 -> 0.90 at vol=1.0
-    final gain = (targetVolScale / effectiveVol.clamp(0.40, 1.0)).clamp(0.5, 1.0);
+    final effectiveVol = volume.clamp(0.35, 1.0);
+    // Compensate software volume attenuation on pcm-tap-frame so normal
+    // desktop listening levels (60-90%) retain active treble without lifting
+    // quiet ambient noise off the -60 dB floor.
+    final visualLoudness = 0.72 + 0.28 * volume;
+    final mpvAttenuation = math.pow(effectiveVol, 2.0).toDouble();
+    final gain = (visualLoudness / mpvAttenuation).clamp(0.85, 2.2);
 
-    final buckets = List<double>.filled(_kBucketCount, 0);
-    for (int b = 0; b < _kBucketCount; b++) {
-      final start = (b * bands.length) ~/ _kBucketCount;
-      final end = ((b + 1) * bands.length) ~/ _kBucketCount;
-      double peak = 0;
-      double sum = 0;
-      for (int j = start; j < end; j++) {
-        final v = bands[j];
-        sum += v;
-        if (v > peak) peak = v;
+    final softBuckets = Float32List(_kSoftBucketCount);
+    if (bands.isNotEmpty) {
+      for (int b = 0; b < _kSoftBucketCount; b++) {
+        final start = (b * bands.length) ~/ _kSoftBucketCount;
+        final end = ((b + 1) * bands.length) ~/ _kSoftBucketCount;
+        double peak = 0;
+        double sum = 0;
+        for (int j = start; j < end; j++) {
+          final v = bands[j];
+          sum += v;
+          if (v > peak) peak = v;
+        }
+        final avg = end > start ? sum / (end - start) : 0.0;
+        softBuckets[b] = ((peak * 0.85 + avg * 0.15) * gain).clamp(0.0, 1.0);
       }
-      final avg = end > start ? sum / (end - start) : 0.0;
-      final rawVal = (peak * 0.85 + avg * 0.15) * gain;
-      buckets[b] = rawVal.clamp(0.0, 1.0);
     }
-    state = buckets;
+
+    final cfg = _currentDspConfig();
+    final sampleRate = frame.sampleRate > 0 ? frame.sampleRate : 48000;
+    final fftSize = bins.isNotEmpty ? bins.length * 2 : cfg.fftSize;
+
+    state = SpectrumFrameSnapshot(
+      bins: bins,
+      softBuckets: softBuckets,
+      sampleRate: sampleRate,
+      fftSize: fftSize,
+      minDb: cfg.minDb,
+      maxDb: cfg.maxDb,
+      volumeGain: gain,
+    );
   }
 
   @override
   void dispose() {
     _playbackSub?.close();
     _minimizedSub?.close();
+    _engineSub?.close();
     _fftSub?.cancel();
     super.dispose();
   }

@@ -62,9 +62,10 @@ class Song {
 class Album {
   Id id = Isar.autoIncrement;
 
-  @Index(unique: true)
+  @Index()
   late String name;
 
+  @Index()
   String? artist;
   String? artPath;
   int? year;
@@ -264,6 +265,7 @@ class AppSettings {
   bool minimizeToTray = false;
   bool closeToTray = false;
   bool showTrayOnlyWhenMinimized = true;
+  bool showTrayMenuOnHover = false;
 
   // Sidebar navigation visibility settings
   bool showSidebarNowPlaying = true;
@@ -323,9 +325,26 @@ class AppSettings {
   // Desktop Fullscreen: bottom full-width visualizer.
   bool fullscreenVisualizerEnabled = false;
 
-  // Desktop Fullscreen: bottom visualizer density (0: 64 Classic, 1: 96 Balanced, 2: 128 Dense [Default], 3: 160 Ultra-Fine).
+  // Desktop Fullscreen: bottom visualizer density (0: 64 Classic, 1: 96 Balanced [Default], 2: 128 Dense, 3: 160 Ultra-Fine).
   @ignore
-  int fullscreenVisualizerDensity = 2;
+  int fullscreenVisualizerDensity = 1;
+
+  // Consolidated Audio Visualizer settings (persisted in visualizer_settings.json).
+  // Engine: 0 = Dynamic Spectrum (Default), 1 = Softer Classic.
+  @ignore
+  int visualizerEngine = 0;
+
+  // Render Style (Bottom & Mini Players): 0 = Bars (Default), 1 = Mirror, 2 = Wave.
+  @ignore
+  int visualizerRenderStyle = 0;
+
+  // Studio Full Spectrum: deepens noise floor from -60 dB to -80 dB for ultra-quiet passages.
+  @ignore
+  bool visualizerFullSpectrum = false;
+
+  // Studio Gradient Palette: two-tone lightness-lifted artwork gradient with B&W cover protection.
+  @ignore
+  bool visualizerUseGradientPalette = true;
 
   // Queue: show previously played songs in the queue list with darker styling.
   bool showPlayedSongsInQueue = true;

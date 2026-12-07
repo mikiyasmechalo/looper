@@ -566,11 +566,11 @@ class _LyricsMenuDialogContent extends ConsumerWidget {
   }
 }
 
-/// Lyrics timing offset control with quick -0.25s / +0.25s buttons,
+/// Lyrics timing offset control with quick -250ms / +250ms buttons,
 /// -100ms / +100ms fine-tuning, and reset.
 class _LyricsOffsetControl extends StatelessWidget {
   static const int _step100 = 100;
-  static const int _step250 = 250; // +0.25s option requested by user
+  static const int _step250 = 250;
 
   final int offsetMs;
   final Color accent;
@@ -587,38 +587,32 @@ class _LyricsOffsetControl extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     const int defaultMs = AppSettings.defaultLyricsOffsetMs;
     final bool isDefault = offsetMs == defaultMs;
-    final seconds = (offsetMs / 1000).toStringAsFixed(2);
-    final label = offsetMs > 0 ? '+$seconds s' : '$seconds s';
+    final label = '${offsetMs > 0 ? '+' : ''}${offsetMs}ms';
 
-    Widget stepButton(IconData icon, String tooltip, int delta) => IconButton(
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      icon: Icon(icon, size: 18, color: Colors.white70),
-      onPressed: () {
-        AppHaptics.selection();
-        onChanged(offsetMs + delta);
-      },
-    );
-
-    Widget quarterSecButton(String text, int delta) => InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () {
-        AppHaptics.selection();
-        onChanged(offsetMs + delta);
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        decoration: BoxDecoration(
-          color: accent.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: accent.withValues(alpha: 0.3)),
-        ),
-        child: Text(
-          text,
-          style: AppFonts.jostStyle(
-            color: accent,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
+    Widget offsetStepPill(String text, String tooltip, int delta) => Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onTap: () {
+          AppHaptics.selection();
+          onChanged(offsetMs + delta);
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: accent.withValues(alpha: 0.3)),
+          ),
+          child: Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            style: AppFonts.jostStyle(
+              color: accent,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ),
@@ -627,13 +621,41 @@ class _LyricsOffsetControl extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.lyricsTiming,
-          style: AppFonts.jostStyle(
-            color: Colors.white70,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                l10n.lyricsTiming,
+                style: AppFonts.jostStyle(
+                  color: Colors.white70,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (!isDefault)
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  AppHaptics.selection();
+                  onChanged(defaultMs);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    l10n.lyricsTimingReset,
+                    style: AppFonts.jostStyle(
+                      color: accent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: 2),
         Text(
@@ -643,41 +665,56 @@ class _LyricsOffsetControl extends StatelessWidget {
         const SizedBox(height: 8),
         Row(
           children: [
-            quarterSecButton('-0.25s', -_step250),
-            const SizedBox(width: 4),
-            stepButton(LucideIcons.minus, l10n.lyricsTimingLater, -_step100),
-            Container(
-              constraints: const BoxConstraints(minWidth: 76),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: (isDefault ? Colors.white : accent).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                label,
-                style: AppFonts.jostStyle(
-                  color: isDefault ? Colors.white70 : accent,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+            offsetStepPill('-250ms', '-250ms', -_step250),
+            const SizedBox(width: 5),
+            offsetStepPill('-100ms', l10n.lyricsTimingLater, -_step100),
+            const SizedBox(width: 5),
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: isDefault
+                    ? null
+                    : () {
+                        AppHaptics.selection();
+                        onChanged(defaultMs);
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 6,
+                  ),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: (isDefault ? Colors.white : accent).withValues(
+                      alpha: 0.1,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isDefault
+                          ? Colors.white.withValues(alpha: 0.08)
+                          : accent.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: AppFonts.jostStyle(
+                        color: isDefault ? Colors.white70 : accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-            stepButton(LucideIcons.plus, l10n.lyricsTimingEarlier, _step100),
-            const SizedBox(width: 4),
-            quarterSecButton('+0.25s', _step250),
-            const Spacer(),
-            if (!isDefault)
-              TextButton(
-                onPressed: () {
-                  AppHaptics.selection();
-                  onChanged(defaultMs);
-                },
-                child: Text(
-                  l10n.lyricsTimingReset,
-                  style: AppFonts.jostStyle(color: accent, fontSize: 13),
-                ),
-              ),
+            const SizedBox(width: 5),
+            offsetStepPill('+100ms', l10n.lyricsTimingEarlier, _step100),
+            const SizedBox(width: 5),
+            offsetStepPill('+250ms', '+250ms', _step250),
           ],
         ),
       ],

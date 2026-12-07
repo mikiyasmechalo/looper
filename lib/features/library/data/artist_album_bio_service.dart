@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:looper_player/core/db_service.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/domain/release_date_utils.dart';
 import 'package:looper_player/features/playback/data/audio_analyzer.dart';
@@ -177,18 +178,22 @@ class ArtistAlbumBioService {
   /// slowing down library scanning.
   Future<void> probeAndPersistAlbumReleaseDate(
     String albumName,
-    List<Song> songs,
-  ) async {
+    List<Song> songs, {
+    String? albumArtist,
+  }) async {
     if (albumName.isEmpty || songs.isEmpty) return;
-    final normKey = albumName.toLowerCase();
+    final resolvedArtist =
+        albumArtist ?? AlbumKeyUtils.resolveAlbumDisplayArtist(songs);
+    final normKey = AlbumKeyUtils.albumGroupKey(albumName, resolvedArtist);
     if (_probedAlbumDates.contains(normKey)) return;
     _probedAlbumDates.add(normKey);
 
     try {
-      final existingAlbum = await DbService.isar.albums
-          .filter()
-          .nameEqualTo(albumName)
-          .findFirst();
+      final existingAlbum = await AlbumKeyUtils.findAlbum(
+        DbService.isar,
+        albumName: albumName,
+        albumArtist: resolvedArtist,
+      );
       if (existingAlbum == null) return;
       if (existingAlbum.releaseDate != null &&
           existingAlbum.releaseDate!.length >= 10) {
@@ -227,15 +232,17 @@ class ArtistAlbumBioService {
 
   Future<void> _persistAlbumReleaseDateIfImproved(
     String albumName,
-    String? releaseDate,
-  ) async {
+    String? releaseDate, {
+    String? albumArtist,
+  }) async {
     final norm = normalizeReleaseDate(releaseDate);
     if (norm == null) return;
     try {
-      final album = await DbService.isar.albums
-          .filter()
-          .nameEqualTo(albumName)
-          .findFirst();
+      final album = await AlbumKeyUtils.findAlbum(
+        DbService.isar,
+        albumName: albumName,
+        albumArtist: albumArtist,
+      );
       if (album == null) return;
       final year = extractYearFromReleaseDate(norm);
       final needsDate = hasMoreDatePrecision(norm, album.releaseDate);
@@ -373,6 +380,7 @@ class ArtistAlbumBioService {
           await _persistAlbumReleaseDateIfImproved(
             trimmedAlbum,
             cached.releaseDate,
+            albumArtist: trimmedArtist,
           );
         }
         return cached;
@@ -380,7 +388,11 @@ class ArtistAlbumBioService {
     }
 
     if (localSongs.isNotEmpty) {
-      await probeAndPersistAlbumReleaseDate(trimmedAlbum, localSongs);
+      await probeAndPersistAlbumReleaseDate(
+        trimmedAlbum,
+        localSongs,
+        albumArtist: trimmedArtist,
+      );
     }
 
     if (!_allowInternet) return null;
@@ -437,7 +449,11 @@ class ArtistAlbumBioService {
     }
 
     if (releaseDate != null) {
-      await _persistAlbumReleaseDateIfImproved(trimmedAlbum, releaseDate);
+      await _persistAlbumReleaseDateIfImproved(
+        trimmedAlbum,
+        releaseDate,
+        albumArtist: trimmedArtist,
+      );
     }
 
     if (wikiTitle == null && wikidataQid != null) {

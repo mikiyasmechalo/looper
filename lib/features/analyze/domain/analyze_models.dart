@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 
 /// A single listening event, recorded whenever a song is played.
@@ -359,12 +360,15 @@ class AnalyzeSnapshot {
     final topAlbums = _rankBy<AlbumStat>(
       playedSongs,
       scoreOf: scoreOf,
-      keyOf: (s) => s.album ?? 'Unknown Album',
+      keyOf: (s) => AlbumKeyUtils.albumGroupKey(
+        s.album ?? 'Unknown Album',
+        AlbumKeyUtils.songAlbumOwner(s),
+      ),
       cap: 10,
-      build: (name, plays, count, share, rank, sample) => AlbumStat(
+      build: (_, plays, count, share, rank, sample) => AlbumStat(
         rank: rank,
-        name: name,
-        artist: sample.artist,
+        name: AlbumKeyUtils.cleanText(sample.album) ?? 'Unknown Album',
+        artist: AlbumKeyUtils.songAlbumOwner(sample),
         totalPlays: plays,
         songCount: count,
         share: share,

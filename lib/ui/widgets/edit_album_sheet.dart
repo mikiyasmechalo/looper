@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/artwork_save_helper.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/domain/release_date_utils.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
@@ -52,6 +53,7 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
   late TextEditingController _discTotalCtrl;
 
   String? _pickedArtPath; // null = unchanged, '' = cleared, non-empty = new path
+  late final String _initialAlbumArtist;
   bool _isSaving = false;
   int _progressCurrent = 0;
   int _progressTotal = 0;
@@ -60,7 +62,13 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
   void initState() {
     super.initState();
     _albumTitleCtrl = TextEditingController(text: widget.album.name);
-    _albumArtistCtrl = TextEditingController(text: widget.album.artist ?? '');
+    _initialAlbumArtist =
+        AlbumKeyUtils.resolveAlbumDisplayArtist(
+          widget.songs,
+          widget.album.artist,
+        ) ??
+        '';
+    _albumArtistCtrl = TextEditingController(text: _initialAlbumArtist);
     _artistCtrl = TextEditingController(); // Empty means keep individual track artists
 
     // Find representative values from album songs
@@ -143,11 +151,14 @@ class _EditAlbumSheetState extends ConsumerState<EditAlbumSheet> {
         extractYearFromReleaseDate(normalizedReleaseDate) ??
         0;
 
+    final trimmedAlbumArtist = _albumArtistCtrl.text.trim();
+    final albumArtistChanged = trimmedAlbumArtist != _initialAlbumArtist;
+
     final notifier = ref.read(playbackProvider.notifier);
     final success = await notifier.editAlbumMetadata(
       widget.album,
       newAlbumTitle: _albumTitleCtrl.text.trim(),
-      newAlbumArtist: _albumArtistCtrl.text.trim(),
+      newAlbumArtist: albumArtistChanged ? trimmedAlbumArtist : null,
       newArtist: _artistCtrl.text.trim().isNotEmpty ? _artistCtrl.text.trim() : null,
       year: parsedYear,
       newReleaseDate: normalizedReleaseDate ?? '',

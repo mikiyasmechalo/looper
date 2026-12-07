@@ -6,6 +6,7 @@ import 'package:isar/isar.dart';
 import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/core/db_service.dart';
 import 'package:looper_player/core/navigation_provider.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:looper_player/l10n/app_localizations.dart';
@@ -56,19 +57,27 @@ Future<void> navigateToAlbum(
   final albumName = song.album;
   if (albumName == null || albumName.isEmpty) return;
 
-  final albumSongs = await DbService.isar.songs
-      .filter()
-      .albumEqualTo(albumName)
-      .findAll();
+  final ownerArtist = AlbumKeyUtils.songAlbumOwner(song);
+  final albumSongs = await AlbumKeyUtils.querySongsForAlbum(
+    DbService.isar,
+    albumName: albumName,
+    albumArtist: ownerArtist,
+  );
 
-  final album = await DbService.isar.albums
-      .filter()
-      .nameEqualTo(albumName)
-      .findFirst();
+  final album = await AlbumKeyUtils.findAlbum(
+    DbService.isar,
+    albumName: albumName,
+    albumArtist: ownerArtist,
+  );
+
+  final displayArtist =
+      AlbumKeyUtils.resolveAlbumDisplayArtist(albumSongs, album?.artist) ??
+      ownerArtist;
 
   navNotifier.showCollection(
     title: albumName,
-    subtitle: song.artist,
+    subtitle: displayArtist,
+    artist: displayArtist,
     art: album?.artPath ?? song.artPath,
     songs: albumSongs,
     highlightItem: NavItem.albums,

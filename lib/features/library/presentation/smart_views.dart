@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:looper_player/ui/widgets/app_loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/core/db_service.dart';
 import 'package:isar/isar.dart';
@@ -299,10 +300,11 @@ class _FavAlbumCardState extends ConsumerState<_FavAlbumCard> {
                                   curve: Curves.easeOutBack,
                                   child: GestureDetector(
                                     onTap: () async {
-                                      final songs = await DbService.isar.songs
-                                          .filter()
-                                          .albumEqualTo(album.name)
-                                          .findAll();
+                                      final songs = await AlbumKeyUtils.querySongsForAlbum(
+                                        DbService.isar,
+                                        albumName: album.name,
+                                        albumArtist: album.artist,
+                                      );
                                       if (songs.isNotEmpty) {
                                         ref.read(playbackProvider.notifier).setPlaylist(
                                               songs,
@@ -365,13 +367,19 @@ class _FavAlbumCardState extends ConsumerState<_FavAlbumCard> {
                           highlightColor: Colors.transparent,
                           splashFactory: NoSplash.splashFactory,
                           onTap: () async {
-                            final songs = await DbService.isar.songs
-                                .filter()
-                                .albumEqualTo(album.name)
-                                .findAll();
+                            final songs = await AlbumKeyUtils.querySongsForAlbum(
+                              DbService.isar,
+                              albumName: album.name,
+                              albumArtist: album.artist,
+                            );
+                            final displayArtist = AlbumKeyUtils.resolveAlbumDisplayArtist(
+                              songs,
+                              album.artist,
+                            );
                             ref.read(appNavigationProvider.notifier).showCollection(
                                   title: album.name,
-                                  subtitle: album.artist,
+                                  subtitle: displayArtist,
+                                  artist: displayArtist,
                                   art: album.artPath,
                                   songs: songs,
                                   highlightItem: NavItem.albums,

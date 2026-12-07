@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 import 'dart:ui';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -14,13 +14,14 @@ import 'package:looper_player/core/app_icons.dart';
 import 'package:looper_player/core/providers.dart';
 import 'package:looper_player/core/window_state_service.dart';
 import 'package:looper_player/core/windows_taskbar_service.dart';
-import 'package:looper_player/features/playback/presentation/audio_level_provider.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_notifier.dart';
 import 'package:looper_player/features/playback/presentation/lyrics_view.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
+import 'package:looper_player/ui/widgets/consolidated_visualizer.dart';
 import 'package:looper_player/ui/widgets/mini_player_lyric_line.dart';
+import 'package:looper_player/ui/widgets/mini_player_lyrics_menu.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/ui/widgets/premium_section.dart';
 import 'package:looper_player/ui/widgets/volume_scroll_listener.dart';
@@ -39,6 +40,7 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
   bool _isHovered = false;
   bool _isHoveringScrollableList = false;
   bool _showSnapOverlay = false;
+  bool _showLyricsMenu = false;
   _ExpandedView _expandedView = _ExpandedView.none;
   double? _originalY;
   bool _showVolumeHud = false;
@@ -101,8 +103,11 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
   @override
   void onWindowBlur() {
     if (!mounted) return;
-    if (_showSnapOverlay) {
-      setState(() => _showSnapOverlay = false);
+    if (_showSnapOverlay || _showLyricsMenu) {
+      setState(() {
+        _showSnapOverlay = false;
+        _showLyricsMenu = false;
+      });
     }
     if (_expandedView == _ExpandedView.queue) {
       _toggleExpanded(_ExpandedView.queue);
@@ -161,6 +166,7 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
       setState(() {
         _expandedView = next;
         _showSnapOverlay = false;
+        _showLyricsMenu = false;
       });
       ref.read(cornerExpandedProvider.notifier).state = true;
       return;
@@ -171,6 +177,7 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
       if (!mounted) return;
       setState(() {
         _showSnapOverlay = false;
+        _showLyricsMenu = false;
       });
 
       final pos = await windowManager.getPosition();
@@ -261,6 +268,9 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
           .read(miniPlayerSettingsProvider.notifier)
           .setCornerPosition(targetPos.dx, targetPos.dy);
     }
+    if (ref.read(miniPlayerSettingsProvider).alwaysOnTop) {
+      await WindowsTaskbarService.setAlwaysOnTop(true);
+    }
     setState(() => _showSnapOverlay = false);
   }
 
@@ -270,71 +280,156 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
     final alwaysOnTop = settings.alwaysOnTop;
     final visualizerEnabled = settings.visualizerEnabled;
     final hideFromTaskbar = settings.hideFromTaskbar;
+    final showCornerProgressBar = settings.showCornerProgressBar;
     final accent = Theme.of(context).colorScheme.primary;
 
     const padOptions = [0.0, 4.0, 8.0, 12.0, 18.0, 24.0, 36.0, 48.0];
 
-    return Positioned(
-      top: 6,
-      left: 6,
-      right: 6,
+    return Positioned.fill(
       child: GestureDetector(
-        onTap: () {}, // block taps from dismissing
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFF141417).withValues(alpha: 0.97),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white12),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.6),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        onTap: () => setState(() => _showSnapOverlay = false),
+        behavior: HitTestBehavior.opaque,
+        child: ColoredBox(
+          color: Colors.transparent,
+          child: Stack(
             children: [
-              // Row 1: Snap buttons + Window Actions
-              Row(
-                children: [
-                  _SnapBtn(
-                    icon: LucideIcons.arrowUpLeft,
-                    tooltip: 'Top Left',
-                    onTap: () => _snapTo(Alignment.topLeft),
-                  ),
-                  const SizedBox(width: 3),
-                  _SnapBtn(
-                    icon: LucideIcons.arrowUpRight,
-                    tooltip: 'Top Right',
-                    onTap: () => _snapTo(Alignment.topRight),
-                  ),
-                  const SizedBox(width: 3),
-                  _SnapBtn(
-                    icon: LucideIcons.arrowDownLeft,
-                    tooltip: 'Bottom Left',
-                    onTap: () => _snapTo(Alignment.bottomLeft),
-                  ),
-                  const SizedBox(width: 3),
-                  _SnapBtn(
-                    icon: LucideIcons.arrowDownRight,
-                    tooltip: 'Bottom Right',
-                    onTap: () => _snapTo(Alignment.bottomRight),
-                  ),
-                  const Spacer(),
-                  _ActionIconBtn(
-                    icon: LucideIcons.minus,
-                    tooltip: 'Minimize',
-                    onTap: () => windowManager.minimize(),
-                  ),
-                  const SizedBox(width: 4),
-                  _ActionIconBtn(
-                    icon: LucideIcons.arrowDownToDot,
-                    tooltip: 'Minimize to Tray',
-                    onTap: () => SystemTrayService.instance.minimizeToTray(),
-                  ),
+              Positioned(
+                top: 6,
+                left: 6,
+                right: 6,
+                child: GestureDetector(
+                  onTap: () {}, // block left-taps from dismissing menu
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF141417).withValues(alpha: 0.97),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.6),
+                          blurRadius: 16,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Row 1: Snap buttons + Pad pill + Window Actions
+                        Row(
+                          children: [
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _SnapBtn(
+                                      icon: LucideIcons.arrowUpLeft,
+                                      tooltip: 'Top Left',
+                                      onTap: () => _snapTo(Alignment.topLeft),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    _SnapBtn(
+                                      icon: LucideIcons.arrowUpRight,
+                                      tooltip: 'Top Right',
+                                      onTap: () => _snapTo(Alignment.topRight),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    _SnapBtn(
+                                      icon: LucideIcons.arrowDownLeft,
+                                      tooltip: 'Bottom Left',
+                                      onTap: () =>
+                                          _snapTo(Alignment.bottomLeft),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    _SnapBtn(
+                                      icon: LucideIcons.arrowDownRight,
+                                      tooltip: 'Bottom Right',
+                                      onTap: () =>
+                                          _snapTo(Alignment.bottomRight),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    GestureDetector(
+                                      onTap: () {
+                                        final currIdx = padOptions.indexWhere(
+                                          (p) => (p - padding).abs() < 0.5,
+                                        );
+                                        final next =
+                                            padOptions[(currIdx + 1) %
+                                                padOptions.length];
+                                        ref
+                                            .read(
+                                              miniPlayerSettingsProvider
+                                                  .notifier,
+                                            )
+                                            .setPadding(next);
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.08,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            7,
+                                          ),
+                                          border: Border.all(
+                                            color: Colors.white12,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Pad: ${padding.toInt()}px',
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (_expandedView == _ExpandedView.lyrics) ...[
+                              Tooltip(
+                                message: 'Lyrics Options',
+                                child: _ActionIconBtn(
+                                  icon: LucideIcons.micVocal,
+                                  tooltip: 'Lyrics Options',
+                                  onTap: () => setState(() {
+                                    _showSnapOverlay = false;
+                                    _showLyricsMenu = true;
+                                  }),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            _ActionIconBtn(
+                              icon: LucideIcons.minus,
+                              tooltip: 'Minimize',
+                              onTap: () {
+                                if (hideFromTaskbar) {
+                                  SystemTrayService.instance.minimizeToTray();
+                                } else {
+                                  windowManager.minimize();
+                                }
+                              },
+                            ),
+                            const SizedBox(width: 4),
+                            _ActionIconBtn(
+                              icon: LucideIcons.arrowDownToDot,
+                              tooltip: 'Minimize to Tray',
+                              onTap: () =>
+                                  SystemTrayService.instance.minimizeToTray(),
+                            ),
                   const SizedBox(width: 4),
                   _ActionIconBtn(
                     icon: LucideIcons.x,
@@ -345,7 +440,7 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
                 ],
               ),
               const SizedBox(height: 7),
-              // Row 2: Always on Top, Visualizer, Hide from Alt+Tab, Padding Pill
+              // Row 2: Always on Top, Visualizer, Hide from Alt+Tab, Bar
               Row(
                 children: [
                   Expanded(
@@ -364,10 +459,10 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
                               ref
                                   .read(miniPlayerSettingsProvider.notifier)
                                   .setAlwaysOnTop(!alwaysOnTop);
-                              windowManager.setAlwaysOnTop(!alwaysOnTop);
+                              WindowsTaskbarService.setAlwaysOnTop(!alwaysOnTop);
                             },
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 6),
                           Tooltip(
                             message: 'Visualizer',
                             child: _TogglePill(
@@ -382,7 +477,7 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
                               },
                             ),
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 6),
                           Tooltip(
                             message: 'Hide Mini Player from Alt+Tab & Taskbar',
                             child: _TogglePill(
@@ -400,44 +495,34 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
                               },
                             ),
                           ),
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: 'Show Progress Bar',
+                            child: _TogglePill(
+                              icon: LucideIcons.minus,
+                              label: 'Bar',
+                              isActive: showCornerProgressBar,
+                              accent: accent,
+                              onTap: () {
+                                ref
+                                    .read(miniPlayerSettingsProvider.notifier)
+                                    .setShowCornerProgressBar(
+                                      !showCornerProgressBar,
+                                    );
+                              },
+                            ),
+                          ),
                         ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    onTap: () {
-                      final currIdx = padOptions.indexWhere(
-                        (p) => (p - padding).abs() < 0.5,
-                      );
-                      final next =
-                          padOptions[(currIdx + 1) % padOptions.length];
-                      ref
-                          .read(miniPlayerSettingsProvider.notifier)
-                          .setPadding(next);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(color: Colors.white12),
-                      ),
-                      child: Text(
-                        'Pad: ${padding.toInt()}px',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w500,
-                        ),
                       ),
                     ),
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+      ),
+    ),
             ],
           ),
         ),
@@ -471,18 +556,33 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
       body: VolumeScrollListener(
         onVolumeDelta: _onVolumeDelta,
         shouldIgnore: () => _isHoveringScrollableList,
-        child: GestureDetector(
-          onDoubleTap: () => ref.read(miniPlayerOverlayServiceProvider).exit(),
-          onPanStart: (details) => windowManager.startDragging(),
-          supportedDevices: const {
-            PointerDeviceKind.mouse,
-            PointerDeviceKind.touch,
-            PointerDeviceKind.stylus,
-          },
-          onSecondaryTapDown: (_) =>
-              setState(() => _showSnapOverlay = !_showSnapOverlay),
+        child: Listener(
           behavior: HitTestBehavior.translucent,
-          child: SizedBox.expand(
+          onPointerDown: (event) {
+            if ((event.buttons & kSecondaryMouseButton) != 0) {
+              setState(() {
+                if (_showSnapOverlay || _showLyricsMenu) {
+                  _showSnapOverlay = false;
+                  _showLyricsMenu = false;
+                } else if (_expandedView == _ExpandedView.lyrics) {
+                  _showLyricsMenu = true;
+                } else {
+                  _showSnapOverlay = true;
+                }
+              });
+            }
+          },
+          child: GestureDetector(
+            onDoubleTap: () => ref.read(miniPlayerOverlayServiceProvider).exit(),
+            onPanStart: (details) => windowManager.startDragging(),
+            supportedDevices: const {
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.touch,
+              PointerDeviceKind.stylus,
+              PointerDeviceKind.trackpad,
+            },
+            behavior: HitTestBehavior.translucent,
+            child: SizedBox.expand(
             child: MouseRegion(
               onEnter: (_) => setState(() => _isHovered = true),
               onExit: (_) => setState(() => _isHovered = false),
@@ -627,6 +727,37 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
 
                       // Snap Menu Overlay
                       if (_showSnapOverlay) _buildSnapOverlay(),
+
+                      // Lyrics Options Overlay
+                      if (_showLyricsMenu)
+                        Positioned.fill(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _showLyricsMenu = false),
+                            behavior: HitTestBehavior.opaque,
+                            child: ColoredBox(
+                              color: Colors.transparent,
+                              child: Center(
+                                child: MiniPlayerLyricsMenu(
+                                  song: song,
+                                  onClose: () =>
+                                      setState(() => _showLyricsMenu = false),
+                                  onOpenWindowOptions: () => setState(() {
+                                    _showLyricsMenu = false;
+                                    _showSnapOverlay = true;
+                                  }),
+                                  onScrollHoverChanged: (hovering) {
+                                    if (_isHoveringScrollableList != hovering) {
+                                      setState(
+                                        () => _isHoveringScrollableList =
+                                            hovering,
+                                      );
+                                    }
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -636,6 +767,7 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -657,87 +789,104 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
 
         const SizedBox(width: 12),
 
-        // Info / Controls Crossfade
+        // Info / Controls Crossfade + Optional Bottom Progress Bar
         Expanded(
-          child: Stack(
-            alignment: Alignment.center,
+          child: Column(
             children: [
-              // Visualizer (under title section)
-              if (settings.visualizerEnabled)
-                Positioned.fill(
-                  child: AnimatedOpacity(
-                    opacity: _isHovered ? 0.0 : 0.35,
-                    duration: const Duration(milliseconds: 250),
-                    child: _CornerVisualizerWidget(
-                      isPlaying: isPlaying,
-                      accent: accent,
-                    ),
-                  ),
-                ),
-
-              // Title & Artist (Visible when NOT hovered)
-              AnimatedOpacity(
-                opacity: _isHovered ? 0.0 : 1.0,
-                duration: const Duration(milliseconds: 300),
-                child: IgnorePointer(
-                  ignoring: _isHovered,
-                  child: Container(
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          song?.title ?? "No track",
-                          style: AppFonts.jostStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+              Expanded(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // Visualizer (under title section)
+                    if (settings.visualizerEnabled)
+                      Positioned.fill(
+                        child: AnimatedOpacity(
+                          opacity: _isHovered ? 0.0 : 0.35,
+                          duration: const Duration(milliseconds: 250),
+                          child: ConsolidatedVisualizer(
+                            barCount: 20,
+                            horizontalPadding: 0.0,
+                            maxHeightFraction: 1.0,
+                            fixedGap: 2.0,
+                            minBarHeight: 1.5,
+                            opacity: 1.0,
+                            fadeOutDuration: const Duration(milliseconds: 350),
+                            isPlaying: isPlaying,
+                            accent: accent,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          song?.artist ?? "Unknown artist",
-                          style: AppFonts.jostStyle(
-                            fontSize: 13,
-                            color: Colors.white.withValues(alpha: 0.6),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-              // 2-Row Controls (Visible WHEN hovered)
-              AnimatedOpacity(
-                opacity: _isHovered ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 300),
-                child: IgnorePointer(
-                  ignoring: !_isHovered,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // 3 at the top
-                      const _TopPlaybackControls(width: 48, height: 32),
-                      const SizedBox(height: 6),
-                      // 4 at the bottom
-                      _BottomUtilControls(
-                        width: 38,
-                        height: 28,
-                        expandedView: _expandedView,
-                        onToggleExpanded: _toggleExpanded,
                       ),
-                    ],
-                  ),
+
+                    // Title & Artist (Visible when NOT hovered)
+                    AnimatedOpacity(
+                      opacity: _isHovered ? 0.0 : 1.0,
+                      duration: const Duration(milliseconds: 300),
+                      child: IgnorePointer(
+                        ignoring: _isHovered,
+                        child: Container(
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                song?.title ?? "No track",
+                                style: AppFonts.jostStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                song?.artist ?? "Unknown artist",
+                                style: AppFonts.jostStyle(
+                                  fontSize: 13,
+                                  color: Colors.white.withValues(alpha: 0.6),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // 2-Row Controls (Visible WHEN hovered)
+                    AnimatedOpacity(
+                      opacity: _isHovered ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 300),
+                      child: IgnorePointer(
+                        ignoring: !_isHovered,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            // 3 at the top
+                            const _TopPlaybackControls(width: 48, height: 32),
+                            const SizedBox(height: 6),
+                            // 4 at the bottom
+                            _BottomUtilControls(
+                              width: 38,
+                              height: 28,
+                              expandedView: _expandedView,
+                              onToggleExpanded: _toggleExpanded,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              if (settings.showCornerProgressBar) ...[
+                const SizedBox(height: 2),
+                _CornerProgressBar(accent: accent),
+              ],
             ],
           ),
         ),
@@ -1708,15 +1857,8 @@ class _LyricsDrawerState extends ConsumerState<_LyricsDrawer> {
   final Map<int, GlobalKey> _lineKeys = {};
   int _lastActiveIndex = -1;
   int _activeIndex = -1;
+  bool _needsInitialSync = true;
   Timer? _scrollTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToActive(animate: false, force: true);
-    });
-  }
 
   @override
   void dispose() {
@@ -1725,45 +1867,17 @@ class _LyricsDrawerState extends ConsumerState<_LyricsDrawer> {
     super.dispose();
   }
 
-  void _scrollToActive({bool animate = true, bool force = false}) {
-    if (!mounted || _activeIndex < 0) return;
-    final index = _activeIndex;
-    final ctx = _lineKeys[index]?.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: animate ? const Duration(milliseconds: 400) : Duration.zero,
-        curve: Curves.easeOutCubic,
-        alignment: 0.38,
-      );
-      return;
-    }
-
-    if (_scrollController.hasClients) {
-      final pos = _scrollController.position;
-      final estimatedOffset = (index * 42.0).clamp(
-        pos.minScrollExtent,
-        pos.maxScrollExtent,
-      );
-      _scrollController.jumpTo(estimatedOffset);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final targetCtx = _lineKeys[index]?.currentContext;
-        if (targetCtx != null) {
-          Scrollable.ensureVisible(
-            targetCtx,
-            duration: animate
-                ? const Duration(milliseconds: 350)
-                : Duration.zero,
-            curve: Curves.easeOutCubic,
-            alignment: 0.38,
-          );
-        }
-      });
-    }
+  void _scrollToActive({bool animate = true}) {
+    scrollMiniPlayerLyricToActive(
+      scrollController: _scrollController,
+      lineKeys: _lineKeys,
+      targetIndex: _activeIndex,
+      animate: animate,
+      isMounted: () => mounted,
+    );
   }
 
-  void _scheduleScrollToActive(int index) {
+  void _scheduleScrollToActive() {
     _scrollTimer?.cancel();
     _scrollTimer = Timer(const Duration(milliseconds: 60), () {
       if (!mounted) return;
@@ -1779,6 +1893,11 @@ class _LyricsDrawerState extends ConsumerState<_LyricsDrawer> {
     if (!identical(lyricsState.parsedLines, _lastParsedLines)) {
       _lastParsedLines = lyricsState.parsedLines;
       _lineKeys.clear();
+      _needsInitialSync = true;
+      _lastActiveIndex = -1;
+    }
+    if (lyricsState.isLoading) {
+      _needsInitialSync = true;
     }
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
     final posMs = ref.watch(
@@ -1808,9 +1927,16 @@ class _LyricsDrawerState extends ConsumerState<_LyricsDrawer> {
     if (idx == -1) idx = 0;
 
     _activeIndex = idx;
-    if (idx != _lastActiveIndex) {
+    if (_needsInitialSync) {
+      _needsInitialSync = false;
       _lastActiveIndex = idx;
-      _scheduleScrollToActive(idx);
+      _scrollTimer?.cancel();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _scrollToActive(animate: false);
+      });
+    } else if (idx != _lastActiveIndex) {
+      _lastActiveIndex = idx;
+      _scheduleScrollToActive();
     }
 
     final settings = ref.watch(settingsProvider);
@@ -1916,210 +2042,63 @@ class _LyricsDrawerState extends ConsumerState<_LyricsDrawer> {
   }
 }
 
-class _CornerVisualizerWidget extends ConsumerStatefulWidget {
-  final bool isPlaying;
+class _CornerProgressBar extends ConsumerWidget {
   final Color accent;
-
-  const _CornerVisualizerWidget({
-    required this.isPlaying,
-    required this.accent,
-  });
+  const _CornerProgressBar({required this.accent});
 
   @override
-  ConsumerState<_CornerVisualizerWidget> createState() =>
-      _CornerVisualizerWidgetState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final position = ref.watch(playbackProvider.select((s) => s.position));
+    final duration = ref.watch(playbackProvider.select((s) => s.duration));
+    final total = duration.inMilliseconds.toDouble();
+    final ms = position.inMilliseconds.toDouble();
+    final pct = total > 0 ? (ms / total).clamp(0.0, 1.0) : 0.0;
 
-class _CornerVisualizerWidgetState extends ConsumerState<_CornerVisualizerWidget>
-    with SingleTickerProviderStateMixin {
-  static const int _barCount = 20;
-  final List<double> _smoothed = List.filled(_barCount, 0.0);
-  static const double _attack = 0.40;
-  static const double _release = 0.07;
-  late Ticker _ticker;
-  Duration _elapsed = Duration.zero;
-  Duration _lastTickTime = Duration.zero;
-
-  static final List<double> _sinePhase = List.generate(
-    _barCount,
-    (i) => (i / _barCount) * 2 * pi + (i % 3) * 1.1,
-  );
-  static final List<double> _sineFreq = List.generate(
-    _barCount,
-    (i) => 1.0 + (i % 5) * 0.3,
-  );
-
-  static final List<double> _freqGain = List.generate(_barCount, (i) {
-    final norm = i / (_barCount - 1);
-    return (0.55 + 0.72 * pow(norm, 0.55)).clamp(0.3, 1.3);
-  });
-
-  static final List<double> _norm = List.generate(
-    _barCount,
-    (i) {
-      final center = (_barCount - 1) / 2.0;
-      return (i - center).abs() / center;
-    },
-  );
-  static final List<double> _audioFreqScale = List.generate(
-    _barCount,
-    (i) => pow(_norm[i], 0.85).toDouble(),
-  );
-  static final List<double> _bellShape = List.generate(
-    _barCount,
-    (i) => (1.0 - 0.20 * pow(_norm[i], 1.4)).clamp(0.4, 1.0),
-  );
-  static final List<double> _trebleBoost = List.generate(
-    _barCount,
-    (i) => (0.75 + 0.60 * pow(_norm[i], 0.6)).clamp(0.5, 1.35),
-  );
-  static final List<double> _fallbackScale = List.generate(
-    _barCount,
-    (i) => (1.0 - _norm[i] * 0.4),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = createTicker(_onTick);
-    if (widget.isPlaying) {
-      _ticker.start();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _CornerVisualizerWidget oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isPlaying != oldWidget.isPlaying) {
-      if (widget.isPlaying) {
-        if (!_ticker.isActive) _ticker.start();
-      }
-    }
-  }
-
-  void _onTick(Duration elapsed) {
-    if (!mounted) return;
-    if (ref.read(isWindowMinimizedProvider)) {
-      if (_ticker.isActive) _ticker.stop();
-      _lastTickTime = Duration.zero;
-      return;
-    }
-    if (_lastTickTime != Duration.zero && (elapsed - _lastTickTime).inMilliseconds < 33) {
-      return;
-    }
-    _lastTickTime = elapsed;
-    _elapsed = elapsed;
-
-    final raw = ref.read(spectrumProvider);
-    final hasFftData = raw.isNotEmpty && raw.any((v) => v > 0.01);
-    final t = elapsed.inMicroseconds / 1000000.0;
-
-    bool changed = false;
-    for (int i = 0; i < _barCount; i++) {
-      double target;
-      if (!widget.isPlaying) {
-        target = 0.0;
-      } else if (hasFftData) {
-        final rawPos = _audioFreqScale[i] * (raw.length - 1);
-        final idx0 = rawPos.floor().clamp(0, raw.length - 1);
-        final idx1 = rawPos.ceil().clamp(0, raw.length - 1);
-        final frac = rawPos - idx0;
-        final interpolated = raw[idx0] * (1.0 - frac) + raw[idx1] * frac;
-
-        final startIdx = idx0;
-        final endIdx = (rawPos + raw.length / _barCount).ceil().clamp(startIdx + 1, raw.length);
-        double rangePeak = 0;
-        for (int j = startIdx; j < endIdx; j++) {
-          if (raw[j] > rangePeak) rangePeak = raw[j];
-        }
-
-        final peak = max(interpolated, rangePeak);
-        target = (peak * _trebleBoost[i] * _bellShape[i]).clamp(0.0, 1.0);
-      } else {
-        final wave = (sin(t * _sineFreq[i] * 3.5 + _sinePhase[i]) + 1.0) / 2.0;
-        target = ((wave * 0.45 + 0.08) * _fallbackScale[i]).clamp(0.0, 1.0);
-      }
-
-      final rate = target > _smoothed[i] ? _attack : _release;
-      final nextVal = _smoothed[i] + (target - _smoothed[i]) * rate;
-      if ((nextVal - _smoothed[i]).abs() > 0.002) {
-        _smoothed[i] = nextVal;
-        changed = true;
-      }
+    void seekAt(double dx, double maxWidth) {
+      if (total <= 0 || maxWidth <= 0) return;
+      final clamped = dx.clamp(0.0, maxWidth);
+      final targetMs = ((clamped / maxWidth) * total).toInt();
+      ref
+          .read(playbackProvider.notifier)
+          .seek(Duration(milliseconds: targetMs));
     }
 
-    if (!widget.isPlaying) {
-      final allSettled = _smoothed.every((v) => v < 0.005);
-      if (allSettled) {
-        _smoothed.fillRange(0, _barCount, 0.0);
-        if (changed) setState(() {});
-        if (_ticker.isActive) _ticker.stop();
-        return;
-      }
-    }
-
-    if (changed) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.listen<bool>(isWindowMinimizedProvider, (prev, isMinimized) {
-      if (isMinimized) {
-        if (_ticker.isActive) _ticker.stop();
-        _lastTickTime = Duration.zero;
-      } else if (widget.isPlaying) {
-        if (!_ticker.isActive) _ticker.start();
-      }
-    });
-
-    // Keep spectrumProvider active while visible without rebuilding widget on every FFT frame
-    ref.listen<List<double>>(spectrumProvider, (previous, next) {});
-    return CustomPaint(
-      painter: _CornerVisualizerPainter(
-        bars: _smoothed.toList(growable: false),
-        color: widget.accent,
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) => seekAt(d.localPosition.dx, constraints.maxWidth),
+          onPanStart: (_) =>
+              ref.read(playbackProvider.notifier).startScrubbing(),
+          onPanUpdate: (d) => seekAt(d.localPosition.dx, constraints.maxWidth),
+          onPanEnd: (_) =>
+              ref.read(playbackProvider.notifier).stopScrubbing(),
+          child: Container(
+            height: 10,
+            alignment: Alignment.center,
+            child: Container(
+              height: 3.5,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(2),
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: pct,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: accent,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
-}
-
-class _CornerVisualizerPainter extends CustomPainter {
-  final List<double> bars;
-  final Color color;
-
-  _CornerVisualizerPainter({required this.bars, required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (bars.isEmpty || size.width <= 0 || size.height <= 0) return;
-
-    final n = bars.length;
-    const gap = 2.0;
-    final totalGaps = gap * (n - 1);
-    final barW = max(1.5, (size.width - totalGaps) / n);
-    final paint = Paint()
-      ..color = color.withValues(alpha: 0.7)
-      ..style = PaintingStyle.fill;
-
-    for (int i = 0; i < n; i++) {
-      final x = i * (barW + gap);
-      final barH = (bars[i] * size.height).clamp(1.5, size.height);
-      final y = size.height - barH;
-      final rrect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(x, y, barW, barH),
-        const Radius.circular(2),
-      );
-      canvas.drawRRect(rrect, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CornerVisualizerPainter old) =>
-      old.bars != bars || old.color != color;
-}
+}

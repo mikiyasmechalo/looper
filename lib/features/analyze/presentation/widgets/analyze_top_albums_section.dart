@@ -4,6 +4,7 @@ import 'package:looper_player/core/navigation_provider.dart';
 import 'package:looper_player/core/app_fonts.dart';
 import 'package:looper_player/features/analyze/domain/analyze_models.dart';
 import 'package:looper_player/features/analyze/presentation/widgets/analyze_common.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/presentation/library_notifier.dart';
 import 'package:looper_player/ui/widgets/optimized_image.dart';
 import 'package:looper_player/core/l10n.dart';
@@ -24,18 +25,24 @@ class AnalyzeTopAlbumsSection extends ConsumerWidget {
 
   void _open(WidgetRef ref, BuildContext context, AlbumStat stat) {
     AppHaptics.light();
-    final songs = ref
-        .read(libraryProvider)
-        .songs
-        .where((s) => (s.album ?? 'Unknown Album') == stat.name)
-        .toList();
+    final songs = AlbumKeyUtils.filterSongsForAlbum(
+      ref.read(libraryProvider).songs,
+      albumName: stat.name,
+      albumArtist: stat.artist,
+    );
+    final displayArtist = AlbumKeyUtils.resolveAlbumDisplayArtist(
+      songs,
+      stat.artist,
+    );
     ref
         .read(appNavigationProvider.notifier)
         .showCollection(
           title: stat.name,
-          subtitle: stat.artist ?? context.l10n.unknownArtist,
+          subtitle: displayArtist ?? context.l10n.unknownArtist,
+          artist: displayArtist,
           art: stat.artPath,
           songs: songs,
+          highlightItem: NavItem.albums,
         );
   }
 

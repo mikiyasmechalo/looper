@@ -1,8 +1,10 @@
 #include "taskbar_manager.h"
+#include "resource.h"
 #include <vector>
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #define ID_THUMB_PREV 101
 #define ID_THUMB_PLAY_PAUSE 102
@@ -97,8 +99,41 @@ void TaskbarManager::Initialize(HWND hwnd, flutter::BinaryMessenger* messenger) 
   BOOL enable = TRUE;
   DwmSetWindowAttribute(hwnd_, DWMWA_FORCE_ICONIC_REPRESENTATION, &enable, sizeof(enable));
   DwmSetWindowAttribute(hwnd_, DWMWA_HAS_ICONIC_BITMAP, &enable, sizeof(enable));
-  DWORD corner_pref = DWMWCP_ROUND;
-  DwmSetWindowAttribute(hwnd_, (DWMWINDOWATTRIBUTE)DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref, sizeof(corner_pref));
+  ApplyWindowChromeAttributes();
+
+  tray_menu_ = std::make_unique<TrayMenuPopup>();
+  tray_menu_->SetActionCallback([this](TrayMenuAction action) {
+    if (!channel_) return;
+    switch (action) {
+      case TrayMenuAction::kPrevious:
+        channel_->InvokeMethod("onPrevious", nullptr);
+        break;
+      case TrayMenuAction::kPlayPause:
+        channel_->InvokeMethod("onPlayPause", nullptr);
+        break;
+      case TrayMenuAction::kNext:
+        channel_->InvokeMethod("onNext", nullptr);
+        break;
+      case TrayMenuAction::kSeek:
+        break;
+      case TrayMenuAction::kShowHide:
+        channel_->InvokeMethod("onTrayShowHide", nullptr);
+        break;
+      case TrayMenuAction::kQuit:
+        channel_->InvokeMethod("onTrayQuit", nullptr);
+        break;
+      case TrayMenuAction::kNone:
+        break;
+    }
+  });
+  tray_menu_->SetSeekCallback([this](double ratio) {
+    if (!channel_) return;
+    auto args = std::make_unique<flutter::EncodableValue>(
+        flutter::EncodableMap{
+            {flutter::EncodableValue("ratio"), flutter::EncodableValue(ratio)},
+        });
+    channel_->InvokeMethod("onTraySeek", std::move(args));
+  });
 
   // Create thumb button icons once
   if (!icon_prev_) {
@@ -115,6 +150,11 @@ void TaskbarManager::Initialize(HWND hwnd, flutter::BinaryMessenger* messenger) 
 }
 
 void TaskbarManager::Shutdown() {
+  DestroyNativeTray();
+  if (tray_menu_) {
+    tray_menu_->Hide();
+    tray_menu_.reset();
+  }
   if (icon_prev_) { DestroyIcon(icon_prev_); icon_prev_ = nullptr; }
   if (icon_play_) { DestroyIcon(icon_play_); icon_play_ = nullptr; }
   if (icon_pause_) { DestroyIcon(icon_pause_); icon_pause_ = nullptr; }
@@ -132,10 +172,15 @@ void TaskbarManager::Shutdown() {
 void TaskbarManager::OnTaskbarButtonCreated() {
   buttons_added_ = false;
   EnsureTaskbarList();
+  ApplyWindowChromeAttributes();
+  if (native_tray_active_) {
+    ReinstallNativeTrayIcon();
+  }
   if (hidden_from_taskbar_) {
     if (taskbar_list_ && hwnd_) {
       taskbar_list_->DeleteTab(hwnd_);
     }
+    ReassertAlwaysOnTop(true);
     return;
   }
   CreateThumbButtons();
@@ -144,10 +189,10 @@ void TaskbarManager::OnTaskbarButtonCreated() {
   BOOL enable = TRUE;
   DwmSetWindowAttribute(hwnd_, DWMWA_FORCE_ICONIC_REPRESENTATION, &enable, sizeof(enable));
   DwmSetWindowAttribute(hwnd_, DWMWA_HAS_ICONIC_BITMAP, &enable, sizeof(enable));
-  DWORD corner_pref = DWMWCP_ROUND;
-  DwmSetWindowAttribute(hwnd_, (DWMWINDOWATTRIBUTE)DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref, sizeof(corner_pref));
+  ApplyWindowChromeAttributes();
   InvalidateLivePreviewCache();
   DwmInvalidateIconicBitmaps(hwnd_);
+  ReassertAlwaysOnTop(true);
 }
 
 void TaskbarManager::SetupMethodChannel(flutter::BinaryMessenger* messenger) {
@@ -231,6 +276,20 @@ void TaskbarManager::SetupMethodChannel(flutter::BinaryMessenger* messenger) {
               }
             }
 
+            auto it_dyn = args->find(flutter::EncodableValue("enableDynamicTheming"));
+            if (it_dyn != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it_dyn->second)) {
+                enable_dynamic_theming_ = *val;
+              }
+            }
+
+            auto it_no_blur = args->find(flutter::EncodableValue("disableBlur"));
+            if (it_no_blur != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it_no_blur->second)) {
+                disable_blur_ = *val;
+              }
+            }
+
             auto it_art = args->find(flutter::EncodableValue("artBytes"));
             if (it_art != args->end()) {
               if (const std::vector<uint8_t>* val = std::get_if<std::vector<uint8_t>>(&it_art->second)) {
@@ -255,6 +314,7 @@ void TaskbarManager::SetupMethodChannel(flutter::BinaryMessenger* messenger) {
             }
 
             this->UpdateButtons(is_playing, can_prev, can_next);
+            this->SyncTrayPopupState();
 
             // Invalidate DWM thumbnail to redraw immediately
             if (hwnd_) {
@@ -275,6 +335,80 @@ void TaskbarManager::SetupMethodChannel(flutter::BinaryMessenger* messenger) {
             }
           }
           this->SetHideFromTaskbarAndAltTab(hide);
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "setMiniPlayerWindowMode") {
+          bool is_mini = false;
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("isMiniPlayer"));
+            if (it != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it->second)) {
+                is_mini = *val;
+              }
+            }
+          }
+          this->SetMiniPlayerWindowMode(is_mini);
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "setAlwaysOnTop") {
+          bool on_top = false;
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("alwaysOnTop"));
+            if (it != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it->second)) {
+                on_top = *val;
+              }
+            }
+          }
+          this->SetAlwaysOnTopState(on_top);
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "showCustomTrayMenu") {
+          bool is_vis = is_window_visible_;
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("isVisible"));
+            if (it != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it->second)) {
+                is_vis = *val;
+              }
+            }
+          }
+          this->ShowCustomTrayMenu(is_vis);
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "createNativeTray") {
+          std::string icon_path;
+          std::string tooltip = "Looper";
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it_icon = args->find(flutter::EncodableValue("iconPath"));
+            if (it_icon != args->end()) {
+              if (const std::string* val = std::get_if<std::string>(&it_icon->second)) {
+                icon_path = *val;
+              }
+            }
+            auto it_tip = args->find(flutter::EncodableValue("tooltip"));
+            if (it_tip != args->end()) {
+              if (const std::string* val = std::get_if<std::string>(&it_tip->second)) {
+                tooltip = *val;
+              }
+            }
+          }
+          result->Success(flutter::EncodableValue(this->CreateNativeTray(icon_path, tooltip)));
+        } else if (call.method_name() == "destroyNativeTray") {
+          this->DestroyNativeTray();
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "setShowTrayMenuOnHover") {
+          bool show = false;
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("showOnHover"));
+            if (it != args->end()) {
+              if (const bool* val = std::get_if<bool>(&it->second)) {
+                show = *val;
+              }
+            }
+          }
+          this->SetShowTrayMenuOnHover(show);
           result->Success(flutter::EncodableValue(true));
         } else {
           result->NotImplemented();
@@ -363,9 +497,13 @@ void TaskbarManager::SetHideFromTaskbarAndAltTab(bool hide) {
     ex_style = (ex_style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW;
   }
   SetWindowLongPtr(hwnd_, GWL_EXSTYLE, ex_style);
-  SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
-               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                   SWP_FRAMECHANGED);
+
+  UINT swp_flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+  if (!always_on_top_) {
+    swp_flags |= SWP_NOZORDER;
+  }
+  SetWindowPos(hwnd_, always_on_top_ ? HWND_TOPMOST : nullptr, 0, 0, 0, 0,
+               swp_flags);
 
   EnsureTaskbarList();
   if (taskbar_list_) {
@@ -380,8 +518,254 @@ void TaskbarManager::SetHideFromTaskbarAndAltTab(bool hide) {
     }
   }
 
+  ApplyWindowChromeAttributes();
   InvalidateLivePreviewCache();
   DwmInvalidateIconicBitmaps(hwnd_);
+  ReassertAlwaysOnTop(true);
+}
+
+void TaskbarManager::ApplyWindowChromeAttributes() {
+  if (!hwnd_) return;
+  DWORD corner_pref = is_mini_player_ ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+  DwmSetWindowAttribute(
+      hwnd_, (DWMWINDOWATTRIBUTE)DWMWA_WINDOW_CORNER_PREFERENCE,
+      &corner_pref, sizeof(corner_pref));
+
+  COLORREF border_color = is_mini_player_ ? DWMWA_COLOR_NONE : DWMWA_COLOR_DEFAULT;
+  DwmSetWindowAttribute(
+      hwnd_, (DWMWINDOWATTRIBUTE)DWMWA_BORDER_COLOR,
+      &border_color, sizeof(border_color));
+}
+
+void TaskbarManager::SetMiniPlayerWindowMode(bool is_mini) {
+  is_mini_player_ = is_mini;
+  ApplyWindowChromeAttributes();
+  if (always_on_top_) {
+    ReassertAlwaysOnTop(true);
+  }
+}
+
+void TaskbarManager::SetAlwaysOnTopState(bool always_on_top) {
+  always_on_top_ = always_on_top;
+  if (!hwnd_) return;
+  if (always_on_top_) {
+    ReassertAlwaysOnTop(true);
+  } else {
+    enforcing_topmost_ = true;
+    SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    enforcing_topmost_ = false;
+  }
+}
+
+void TaskbarManager::ReassertAlwaysOnTop(bool force) {
+  if (!always_on_top_ || !hwnd_ || enforcing_topmost_) return;
+  if (IsIconic(hwnd_) || !IsWindowVisible(hwnd_)) return;
+
+  const LONG_PTR ex_style = GetWindowLongPtr(hwnd_, GWL_EXSTYLE);
+  if (!force && (ex_style & WS_EX_TOPMOST) != 0) {
+    return;
+  }
+
+  enforcing_topmost_ = true;
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  enforcing_topmost_ = false;
+}
+
+void TaskbarManager::NotifyMinimizeRequested() {
+  if (channel_) {
+    channel_->InvokeMethod("onMinimizeRequested", nullptr);
+  }
+}
+
+void TaskbarManager::SyncTrayPopupState() {
+  if (!tray_menu_) return;
+  TrayMenuState st;
+  st.title = current_title_;
+  st.artist = current_artist_;
+  st.is_playing = is_playing_;
+  st.can_prev = can_prev_;
+  st.can_next = can_next_;
+  st.is_window_visible = hwnd_ ? (::IsWindowVisible(hwnd_) && !::IsIconic(hwnd_)) : is_window_visible_;
+  st.progress = progress_;
+  st.accent_color = accent_color_;
+  st.enable_dynamic_theming = enable_dynamic_theming_;
+  st.disable_blur = disable_blur_;
+  st.art_rgba = art_rgba_;
+  st.art_width = art_width_;
+  st.art_height = art_height_;
+  tray_menu_->UpdateState(st);
+}
+
+void TaskbarManager::ShowCustomTrayMenu(bool is_window_visible, bool from_hover) {
+  is_window_visible_ = is_window_visible;
+  if (!tray_menu_) return;
+  SyncTrayPopupState();
+  tray_menu_->ShowAtCursor(hwnd_, from_hover);
+}
+
+bool TaskbarManager::CreateNativeTray(const std::string& icon_path,
+                                      const std::string& tooltip) {
+  if (!hwnd_) return false;
+  tray_tooltip_ = tooltip.empty() ? L"Looper" : Utf8ToWide(tooltip);
+
+  // Resolve <exe_dir>\data\flutter_assets\<icon_path>
+  if (!icon_path.empty()) {
+    wchar_t exe_buf[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+    std::wstring exe_dir(exe_buf);
+    const size_t slash = exe_dir.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+      exe_dir = exe_dir.substr(0, slash + 1);
+    }
+    std::wstring rel = Utf8ToWide(icon_path);
+    std::replace(rel.begin(), rel.end(), L'/', L'\\');
+    tray_icon_path_ = exe_dir + L"data\\flutter_assets\\" + rel;
+  }
+
+  if (tray_icon_) {
+    DestroyIcon(tray_icon_);
+    tray_icon_ = nullptr;
+  }
+  if (!tray_icon_path_.empty()) {
+    tray_icon_ = static_cast<HICON>(LoadImageW(
+        nullptr, tray_icon_path_.c_str(), IMAGE_ICON, 0, 0,
+        LR_LOADFROMFILE | LR_DEFAULTSIZE));
+  }
+  if (!tray_icon_) {
+    tray_icon_ = static_cast<HICON>(LoadImageW(
+        GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+  }
+
+  NOTIFYICONDATAW nid = {};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = hwnd_;
+  nid.uID = 1001;
+  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  nid.uCallbackMessage = kTrayCallbackMessage;
+  nid.hIcon = tray_icon_;
+  wcsncpy_s(nid.szTip, tray_tooltip_.c_str(), _TRUNCATE);
+
+  if (native_tray_active_) {
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+    return true;
+  }
+  native_tray_active_ = Shell_NotifyIconW(NIM_ADD, &nid) == TRUE;
+  return native_tray_active_;
+}
+
+void TaskbarManager::ReinstallNativeTrayIcon() {
+  if (!hwnd_ || !native_tray_active_) return;
+  NOTIFYICONDATAW nid = {};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = hwnd_;
+  nid.uID = 1001;
+  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  nid.uCallbackMessage = kTrayCallbackMessage;
+  nid.hIcon = tray_icon_;
+  wcsncpy_s(nid.szTip, tray_tooltip_.c_str(), _TRUNCATE);
+  Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+void TaskbarManager::DestroyNativeTray() {
+  if (hwnd_) {
+    KillTimer(hwnd_, kTrayHoverTimerId);
+  }
+  if (native_tray_active_ && hwnd_) {
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd_;
+    nid.uID = 1001;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+  }
+  native_tray_active_ = false;
+  if (tray_icon_) {
+    DestroyIcon(tray_icon_);
+    tray_icon_ = nullptr;
+  }
+}
+
+void TaskbarManager::SetShowTrayMenuOnHover(bool show_on_hover) {
+  show_tray_menu_on_hover_ = show_on_hover;
+  if (!show_on_hover && hwnd_) {
+    KillTimer(hwnd_, kTrayHoverTimerId);
+    tray_hover_timer_armed_ = false;
+  }
+}
+
+bool TaskbarManager::HandleTrayMessage(LPARAM lparam) {
+  const UINT msg = LOWORD(lparam);
+  switch (msg) {
+    case WM_LBUTTONUP:
+      if (hwnd_) KillTimer(hwnd_, kTrayHoverTimerId);
+      tray_hover_timer_armed_ = false;
+      last_click_hide_tick_ = GetTickCount64();
+      if (tray_menu_) tray_menu_->Hide();
+      if (channel_) {
+        channel_->InvokeMethod("onTrayClick", nullptr);
+      }
+      return true;
+    case WM_RBUTTONUP: {
+      if (hwnd_) KillTimer(hwnd_, kTrayHoverTimerId);
+      tray_hover_timer_armed_ = false;
+      last_click_hide_tick_ = GetTickCount64();
+      const bool vis = hwnd_ ? (::IsWindowVisible(hwnd_) && !::IsIconic(hwnd_)) : false;
+      ShowCustomTrayMenu(vis, false);
+      return true;
+    }
+    case WM_MOUSEMOVE:
+      if (show_tray_menu_on_hover_ && hwnd_ &&
+          (!tray_menu_ || !tray_menu_->IsVisible())) {
+        if (GetTickCount64() - last_click_hide_tick_ >= 220) {
+          GetCursorPos(&last_hover_cursor_);
+          if (!tray_hover_timer_armed_) {
+            tray_hover_timer_armed_ = true;
+            SetTimer(hwnd_, kTrayHoverTimerId, 110, nullptr);
+          }
+        }
+      }
+      return true;
+  }
+  return false;
+}
+
+bool TaskbarManager::HandleTimer(WPARAM timer_id) {
+  if (timer_id != kTrayHoverTimerId || !hwnd_) return false;
+  KillTimer(hwnd_, kTrayHoverTimerId);
+  tray_hover_timer_armed_ = false;
+
+  if (!show_tray_menu_on_hover_ || (tray_menu_ && tray_menu_->IsVisible())) {
+    return true;
+  }
+  if (GetTickCount64() - last_click_hide_tick_ < 220) {
+    return true;
+  }
+
+  POINT cur = {};
+  GetCursorPos(&cur);
+  // Check exact tray icon bounds if available, or generous cursor fallback,
+  // so hovering across the icon never stalls re-opening.
+  NOTIFYICONIDENTIFIER nii = {};
+  nii.cbSize = sizeof(nii);
+  nii.hWnd = hwnd_;
+  nii.uID = 1001;
+  RECT icon_rc = {};
+  bool on_icon = false;
+  if (SUCCEEDED(Shell_NotifyIconGetRect(&nii, &icon_rc))) {
+    InflateRect(&icon_rc, 6, 6);
+    on_icon = PtInRect(&icon_rc, cur) != FALSE;
+  } else {
+    on_icon = std::abs(cur.x - last_hover_cursor_.x) <= 32 &&
+              std::abs(cur.y - last_hover_cursor_.y) <= 32;
+  }
+
+  if (on_icon) {
+    const bool vis = ::IsWindowVisible(hwnd_) && !::IsIconic(hwnd_);
+    ShowCustomTrayMenu(vis, true);
+  }
+  return true;
 }
 
 bool TaskbarManager::HandleCommand(WPARAM wparam, LPARAM lparam) {

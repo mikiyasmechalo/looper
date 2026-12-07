@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:isar/isar.dart';
+import 'package:looper_player/features/library/data/album_key_utils.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:intl/intl.dart';
@@ -201,21 +202,29 @@ class SongDetailsBottomSheet extends ConsumerWidget {
 
     ref.read(appNavigationProvider.notifier).setPlayerExpansion(false);
 
-    final album = await DbService.isar.albums
-        .filter()
-        .nameEqualTo(albumName)
-        .findFirst();
+    final ownerArtist = AlbumKeyUtils.songAlbumOwner(song);
+    final album = await AlbumKeyUtils.findAlbum(
+      DbService.isar,
+      albumName: albumName,
+      albumArtist: ownerArtist,
+    );
 
-    final albumSongs = await DbService.isar.songs
-        .filter()
-        .albumEqualTo(albumName)
-        .findAll();
+    final albumSongs = await AlbumKeyUtils.querySongsForAlbum(
+      DbService.isar,
+      albumName: albumName,
+      albumArtist: ownerArtist,
+    );
+
+    final displayArtist =
+        AlbumKeyUtils.resolveAlbumDisplayArtist(albumSongs, album?.artist) ??
+        ownerArtist;
 
     ref
         .read(appNavigationProvider.notifier)
         .showCollection(
           title: albumName,
-          subtitle: album?.artist ?? song.artist ?? l10n.albums,
+          subtitle: displayArtist ?? l10n.albums,
+          artist: displayArtist,
           art: album?.artPath ?? song.artPath,
           songs: albumSongs,
           highlightItem: NavItem.albums,

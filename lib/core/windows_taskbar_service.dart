@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:looper_player/core/system_tray_service.dart';
+import 'package:looper_player/core/theme_provider.dart';
+import 'package:looper_player/core/ui_utils.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 
@@ -39,6 +42,90 @@ class WindowsTaskbarService {
     try {
       await windowManager.setSkipTaskbar(hide);
     } catch (_) {}
+  }
+
+  /// Configures native DWM corner & border chrome for mini-player windows
+  /// (suppresses the 8px OS corner outline around Flutter's 16px card).
+  static Future<void> setMiniPlayerWindowMode(bool isMiniPlayer) async {
+    if (kIsWeb || !Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod('setMiniPlayerWindowMode', {
+        'isMiniPlayer': isMiniPlayer,
+      });
+    } catch (e) {
+      debugPrint('[WindowsTaskbarService] Error setting mini player chrome: $e');
+    }
+  }
+
+  /// Updates both `window_manager` and native Win32 always-on-top tracking so
+  /// Alt+Tab transitions cannot silently demote a hidden mini-player window.
+  static Future<void> setAlwaysOnTop(bool alwaysOnTop) async {
+    if (!kIsWeb) {
+      try {
+        await windowManager.setAlwaysOnTop(alwaysOnTop);
+      } catch (_) {}
+    }
+    if (!kIsWeb && Platform.isWindows) {
+      try {
+        await _channel.invokeMethod('setAlwaysOnTop', {
+          'alwaysOnTop': alwaysOnTop,
+        });
+      } catch (e) {
+        debugPrint('[WindowsTaskbarService] Error setting alwaysOnTop: $e');
+      }
+    }
+  }
+
+  /// Displays the custom dark native Win32 tray menu at the cursor.
+  static Future<void> showCustomTrayMenu({required bool isVisible}) async {
+    if (kIsWeb || !Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod('showCustomTrayMenu', {
+        'isVisible': isVisible,
+      });
+    } catch (e) {
+      debugPrint('[WindowsTaskbarService] Error showing custom tray menu: $e');
+    }
+  }
+
+  /// Creates the native Win32 system tray icon (supports click, right-click & hover).
+  static Future<bool> createNativeTray({
+    required String iconPath,
+    required String tooltip,
+  }) async {
+    if (kIsWeb || !Platform.isWindows) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('createNativeTray', {
+        'iconPath': iconPath,
+        'tooltip': tooltip,
+      });
+      return res ?? false;
+    } catch (e) {
+      debugPrint('[WindowsTaskbarService] Error creating native tray: $e');
+      return false;
+    }
+  }
+
+  /// Destroys the native Win32 system tray icon.
+  static Future<void> destroyNativeTray() async {
+    if (kIsWeb || !Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod('destroyNativeTray');
+    } catch (e) {
+      debugPrint('[WindowsTaskbarService] Error destroying native tray: $e');
+    }
+  }
+
+  /// Enables or disables opening the custom tray menu when hovering the tray icon.
+  static Future<void> setShowTrayMenuOnHover(bool showOnHover) async {
+    if (kIsWeb || !Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod('setShowTrayMenuOnHover', {
+        'showOnHover': showOnHover,
+      });
+    } catch (e) {
+      debugPrint('[WindowsTaskbarService] Error setting tray hover mode: $e');
+    }
   }
 
   void init() {
@@ -82,6 +169,28 @@ class WindowsTaskbarService {
 
     // Initial sync
     syncState(_ref.read(playbackProvider));
+    setShowTrayMenuOnHover(_ref.read(settingsProvider).showTrayMenuOnHover);
+
+    _ref.listen<bool>(
+      settingsProvider.select((s) => s.showTrayMenuOnHover),
+      (prev, next) => setShowTrayMenuOnHover(next),
+    );
+
+    _ref.listen<ThemeState>(themeProvider, (prev, next) {
+      if (prev?.colorScheme.primary != next.colorScheme.primary) {
+        syncState(_ref.read(playbackProvider));
+      }
+    });
+
+    _ref.listen<bool>(
+      settingsProvider.select((s) => s.enableDynamicTheming),
+      (prev, next) => syncState(_ref.read(playbackProvider)),
+    );
+
+    _ref.listen<bool>(
+      settingsProvider.select((s) => s.disableBlur),
+      (prev, next) => syncState(_ref.read(playbackProvider)),
+    );
   }
 
   void _throttlePositionSync(PlaybackState state) {
@@ -97,7 +206,6 @@ class WindowsTaskbarService {
     if (kIsWeb || !Platform.isWindows) return;
 
     final settings = _ref.read(settingsProvider);
-    if (!settings.enableTaskbarControls) return;
 
     final song = playbackState.currentSong;
     final isPlaying = playbackState.isPlaying;
@@ -110,8 +218,8 @@ class WindowsTaskbarService {
         ? Duration(milliseconds: durMs)
         : playbackState.duration;
 
-    final posStr = _formatDuration(pos);
-    final durStr = _formatDuration(dur);
+    final posStr = UiUtils.formatDuration(pos);
+    final durStr = UiUtils.formatDuration(dur);
     final timeText = (dur > Duration.zero) ? '$posStr / $durStr' : posStr;
 
     final progress = (dur.inMilliseconds > 0)
@@ -137,17 +245,22 @@ class WindowsTaskbarService {
       _cachedArt = null;
     }
 
+    final themeState = _ref.read(themeProvider);
+    final activeAccentArgb = themeState.colorScheme.primary.toARGB32();
+
     try {
       await _channel.invokeMethod('updateTaskbarControls', {
         'isPlaying': isPlaying,
-        'canSkipPrev': canSkipPrev,
-        'canSkipNext': canSkipNext,
+        'canSkipPrev': settings.enableTaskbarControls && canSkipPrev,
+        'canSkipNext': settings.enableTaskbarControls && canSkipNext,
         'title': song?.title ?? (isPlaying ? 'Playing Track' : 'No Track Playing'),
         'artist': song?.artist ?? 'Looper Player',
         'album': song?.album ?? '',
         'timeText': timeText,
         'progress': progress,
-        'accentColor': settings.accentColor,
+        'accentColor': activeAccentArgb,
+        'enableDynamicTheming': settings.enableDynamicTheming,
+        'disableBlur': settings.disableBlur,
         'artBytes': _cachedArt?['bytes'],
         'artWidth': _cachedArt?['width'] ?? 0,
         'artHeight': _cachedArt?['height'] ?? 0,
@@ -155,12 +268,6 @@ class WindowsTaskbarService {
     } catch (e) {
       debugPrint('[WindowsTaskbarService] Error updating taskbar controls: $e');
     }
-  }
-
-  String _formatDuration(Duration d) {
-    final minutes = d.inMinutes;
-    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
   }
 
   Future<Map<String, dynamic>?> _loadArtworkRgba(String? path) async {
@@ -213,6 +320,34 @@ class WindowsTaskbarService {
         break;
       case 'onNext':
         playback.skipNext();
+        break;
+      case 'onTraySeek':
+        final args = call.arguments;
+        if (args is Map && args['ratio'] is num) {
+          final ratio = (args['ratio'] as num).toDouble().clamp(0.0, 1.0);
+          final playbackState = _ref.read(playbackProvider);
+          final durMs = playbackState.currentSong?.duration;
+          final totalMs = (durMs != null && durMs > 0)
+              ? durMs
+              : playbackState.duration.inMilliseconds;
+          if (totalMs > 0) {
+            final target = Duration(milliseconds: (totalMs * ratio).round());
+            await playback.seek(target);
+            unawaited(syncState(_ref.read(playbackProvider)));
+          }
+        }
+        break;
+      case 'onMinimizeRequested':
+        await SystemTrayService.instance.minimizeToTray();
+        break;
+      case 'onTrayClick':
+        await SystemTrayService.instance.restoreFromTray();
+        break;
+      case 'onTrayShowHide':
+        await SystemTrayService.instance.toggleShowHideFromTray();
+        break;
+      case 'onTrayQuit':
+        await SystemTrayService.instance.quitFromTray();
         break;
     }
   }
