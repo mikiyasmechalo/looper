@@ -55,9 +55,18 @@ class UpdateService {
 
       if (response.statusCode == 200) {
         final dynamic rawData = json.decode(response.body);
-        final Map<String, dynamic> data = rawData is List && rawData.isNotEmpty
-            ? rawData[0] as Map<String, dynamic>
-            : (rawData is Map<String, dynamic> ? rawData : <String, dynamic>{});
+        final Map<String, dynamic> data;
+        if (rawData is List) {
+          final nonDraft = rawData
+              .whereType<Map<String, dynamic>>()
+              .where((r) => r['draft'] != true)
+              .toList();
+          data = nonDraft.isNotEmpty ? nonDraft.first : <String, dynamic>{};
+        } else {
+          data = rawData is Map<String, dynamic>
+              ? rawData
+              : <String, dynamic>{};
+        }
         final String tagName = data['tag_name'] ?? '';
         final String htmlUrl = data['html_url'] ?? releasesHtmlUrl;
 
@@ -135,35 +144,62 @@ class UpdateService {
   }
 
   static bool isUpdateAvailable(String current, String latest) {
-    final startVersionRegex = RegExp(r'^\D*(\d+\..*)');
-    final currentMatch = startVersionRegex.firstMatch(current);
-    final latestMatch = startVersionRegex.firstMatch(latest);
+    final cur = _parseSemVer(current);
+    final lat = _parseSemVer(latest);
+    if (cur == null || lat == null) return false;
 
-    String cleanCurrent = currentMatch != null ? currentMatch.group(1)! : current;
-    String cleanLatest = latestMatch != null ? latestMatch.group(1)! : latest;
-
-    cleanCurrent = cleanCurrent.split('+')[0].split('-')[0];
-    cleanLatest = cleanLatest.split('+')[0].split('-')[0];
-
-    cleanCurrent = cleanCurrent.replaceAll(RegExp(r'[^0-9.]'), '');
-    cleanLatest = cleanLatest.replaceAll(RegExp(r'[^0-9.]'), '');
-
-    List<int> currentParts = cleanCurrent.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-    List<int> latestParts = cleanLatest.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-
-    int maxLength = currentParts.length > latestParts.length ? currentParts.length : latestParts.length;
-    while (currentParts.length < maxLength) {
-      currentParts.add(0);
-    }
-    while (latestParts.length < maxLength) {
-      latestParts.add(0);
+    final maxCore = cur.core.length > lat.core.length
+        ? cur.core.length
+        : lat.core.length;
+    for (int i = 0; i < maxCore; i++) {
+      final c = i < cur.core.length ? cur.core[i] : 0;
+      final l = i < lat.core.length ? lat.core[i] : 0;
+      if (l > c) return true;
+      if (l < c) return false;
     }
 
-    for (int i = 0; i < maxLength; i++) {
-      if (latestParts[i] > currentParts[i]) return true;
-      if (latestParts[i] < currentParts[i]) return false;
+    // Equal core versions: stable release (empty preRelease) > pre-release.
+    if (cur.preRelease.isEmpty && lat.preRelease.isEmpty) return false;
+    if (cur.preRelease.isNotEmpty && lat.preRelease.isEmpty) return true;
+    if (cur.preRelease.isEmpty && lat.preRelease.isNotEmpty) return false;
+
+    final minPre = cur.preRelease.length < lat.preRelease.length
+        ? cur.preRelease.length
+        : lat.preRelease.length;
+    for (int i = 0; i < minPre; i++) {
+      final a = cur.preRelease[i];
+      final b = lat.preRelease[i];
+      final aInt = int.tryParse(a);
+      final bInt = int.tryParse(b);
+      if (aInt != null && bInt != null) {
+        if (bInt != aInt) return bInt > aInt;
+      } else if (aInt != null || bInt != null) {
+        // SemVer 2.0.0: numeric identifiers have lower precedence than non-numeric.
+        return aInt != null;
+      } else {
+        final cmp = b.toLowerCase().compareTo(a.toLowerCase());
+        if (cmp != 0) return cmp > 0;
+      }
     }
-    return false;
+    return lat.preRelease.length > cur.preRelease.length;
+  }
+
+  static ({List<int> core, List<String> preRelease})? _parseSemVer(
+    String raw,
+  ) {
+    final withoutBuild = raw.trim().split('+').first;
+    final match = RegExp(
+      r'^[^0-9]*(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?',
+    ).firstMatch(withoutBuild);
+    if (match == null) return null;
+
+    final coreStr = match.group(1)!;
+    final preStr = match.group(2);
+    final core = coreStr.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final preRelease = (preStr == null || preStr.isEmpty)
+        ? const <String>[]
+        : preStr.split('.').where((s) => s.isNotEmpty).toList();
+    return (core: core, preRelease: preRelease);
   }
 
   static void _showUpdateDialog(

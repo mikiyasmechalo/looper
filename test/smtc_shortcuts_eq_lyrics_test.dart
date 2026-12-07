@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:looper_player/core/system_tray_service.dart';
+import 'package:looper_player/core/update_service.dart';
 import 'package:looper_player/features/playback/data/lyrics_formats/embedded_lyrics_reader.dart';
 import 'package:looper_player/features/playback/data/lyrics_formats/id3_sylt_reader.dart';
 import 'package:looper_player/features/playback/domain/lyric_models.dart'
@@ -428,6 +429,23 @@ void main() {
       final m4aFile = File('${tmp.path}/comp.m4a');
       await m4aFile.writeAsBytes([...ftypBox, ...moovBox]);
       expect((await EmbeddedLyricsReader.readExtrasFromFile(m4aFile.path)).isCompilation, isTrue);
+    });
+  });
+
+  group('UpdateService SemVer pre-release comparison', () {
+    test('compares beta, rc, stable, and core versions accurately', () {
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.2', 'v1.0.0-beta.3'), isTrue);
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.2+2', 'v1.0.0-beta.3'), isTrue);
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.9', 'v1.0.0-beta.10'), isTrue);
+      expect(UpdateService.isUpdateAvailable('1.0.0-alpha.1', 'v1.0.0-beta.1'), isTrue);
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.3', 'v1.0.0-rc.1'), isTrue);
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.3', 'v1.0.0'), isTrue);
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.3', 'v1.0.1'), isTrue);
+
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.3', 'v1.0.0-beta.3'), isFalse);
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.3+3', 'v1.0.0-beta.3'), isFalse);
+      expect(UpdateService.isUpdateAvailable('1.0.0-beta.3', 'v1.0.0-beta.2'), isFalse);
+      expect(UpdateService.isUpdateAvailable('1.0.0', 'v1.0.0-beta.4'), isFalse);
     });
   });
 }
