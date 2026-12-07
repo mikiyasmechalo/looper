@@ -1,6 +1,8 @@
 import 'dart:convert';
-import 'package:path_provider/path_provider.dart';
 import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:win32/win32.dart' as win32;
 
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:system_tray/system_tray.dart';
@@ -302,9 +304,24 @@ class SystemTrayService {
     }
   }
 
+  /// Returns true when either Flutter or the OS reports Shift currently held,
+  /// so Shift+Click still works when an unfocused close button is clicked.
+  static bool isShiftPressedNow() {
+    if (HardwareKeyboard.instance.isShiftPressed) return true;
+    if (Platform.isWindows) {
+      return (win32.GetAsyncKeyState(win32.VK_SHIFT) & 0x8000) != 0;
+    }
+    return false;
+  }
+
+  /// Invoked by app close buttons to respect Shift+Click force-quit immediately.
+  Future<void> requestWindowClose() async {
+    await handleCloseRequest(forceQuit: isShiftPressedNow());
+  }
+
   /// Called from the window close listener when the close button is pressed.
-  Future<void> handleCloseRequest() async {
-    if (!isSupported) {
+  Future<void> handleCloseRequest({bool forceQuit = false}) async {
+    if (!isSupported || forceQuit || isShiftPressedNow()) {
       await _quit();
       return;
     }

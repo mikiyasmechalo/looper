@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:looper_player/core/providers.dart';
+import 'package:looper_player/core/system_tray_service.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/settings_notifier.dart';
 import 'package:looper_player/features/shortcuts/domain/shortcut_models.dart';
@@ -141,6 +142,9 @@ class GlobalHotkeysService {
         break;
       case 'global_toggle_mute':
         playback.toggleMute();
+        break;
+      case 'global_bring_to_focus':
+        SystemTrayService.instance.restoreFromTray();
         break;
     }
   }

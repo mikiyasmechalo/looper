@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:looper_player/core/navigation_provider.dart';
 import 'package:looper_player/core/providers.dart';
+import 'package:looper_player/core/system_tray_service.dart';
 import 'package:looper_player/features/playback/presentation/mini_player_overlay_service.dart';
 import 'package:looper_player/features/playback/presentation/playback_notifier.dart';
 import 'package:looper_player/features/search/presentation/search_view.dart';
@@ -11,6 +12,9 @@ import 'package:looper_player/features/settings/presentation/settings_notifier.d
 import 'package:looper_player/features/shortcuts/domain/shortcut_models.dart';
 import 'package:looper_player/features/shortcuts/presentation/widgets/shortcuts_cheatsheet_dialog.dart';
 import 'package:looper_player/ui/widgets/sleep_timer_sheet_content.dart';
+
+/// True while the Shortcuts search bar is capturing a key combo filter.
+final isShortcutFilterCapturingProvider = StateProvider<bool>((ref) => false);
 
 final shortcutsProvider =
     StateNotifierProvider<ShortcutsNotifier, Map<String, String>>((ref) {
@@ -245,6 +249,9 @@ class ShortcutsNotifier extends StateNotifier<Map<String, String>> {
       case 'global_toggle_mute':
       case 'toggle_mute':
         playback.toggleMute();
+        return true;
+      case 'global_bring_to_focus':
+        SystemTrayService.instance.restoreFromTray();
         return true;
 
       // Navigation & Pages

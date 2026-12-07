@@ -676,9 +676,9 @@ class _WindowControlsState extends ConsumerState<_WindowControls> with WindowLis
         ),
         _button(
           icon: LucideIcons.x,
-          tooltip: 'Close',
+          tooltip: 'Close (Shift+Click to quit)',
           hoverColor: Colors.redAccent,
-          onTap: windowManager.close,
+          onTap: () => SystemTrayService.instance.requestWindowClose(),
         ),
       ],
     );
@@ -3576,18 +3576,96 @@ class _LyricsListState extends ConsumerState<_LyricsList> {
     }
 
     if (lyrics.parsedLines.isEmpty) {
+      final currentSong = ref.watch(
+        playbackProvider.select((s) => s.currentSong),
+      );
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(LucideIcons.languages, size: 32, color: Colors.white24),
-            const SizedBox(height: 12),
-            Text(
-              l10n.noLyrics,
-              textAlign: TextAlign.center,
-              style: AppFonts.jostStyle(color: Colors.white38, fontSize: 14),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.05),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+                child: Icon(
+                  LucideIcons.searchX,
+                  size: 26,
+                  color: accentColor.withValues(alpha: 0.78),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                l10n.noLyrics,
+                textAlign: TextAlign.center,
+                style: AppFonts.spaceGroteskStyle(
+                  color: Colors.white.withValues(alpha: 0.8),
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                settings.enableInternet
+                    ? 'No synced or plain lyrics matched this track yet.'
+                    : 'Internet access is off — enable internet access or pick a local provider.',
+                textAlign: TextAlign.center,
+                style: AppFonts.jostStyle(
+                  color: Colors.white.withValues(alpha: 0.44),
+                  fontSize: 12.5,
+                ),
+              ),
+              if (currentSong != null) ...[
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (settings.enableInternet)
+                      _NoLyricsChipButton(
+                        icon: LucideIcons.search,
+                        label: 'Search Online',
+                        accentColor: accentColor,
+                        isPrimary: true,
+                        onTap: () => ref
+                            .read(lyricsProvider.notifier)
+                            .fetchForSong(currentSong, force: true),
+                      )
+                    else
+                      _NoLyricsChipButton(
+                        icon: LucideIcons.globe,
+                        label: 'Enable Internet Access',
+                        accentColor: accentColor,
+                        isPrimary: true,
+                        onTap: () async {
+                          await ref
+                              .read(settingsProvider.notifier)
+                              .updateEnableInternet(true);
+                          ref
+                              .read(lyricsProvider.notifier)
+                              .fetchForSong(currentSong, force: true);
+                        },
+                      ),
+                    _NoLyricsChipButton(
+                      icon: LucideIcons.slidersHorizontal,
+                      label: l10n.changeLyricsProvider,
+                      accentColor: accentColor,
+                      onTap: () =>
+                          showLyricsMenuDialog(context, ref, currentSong),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ),
       );
     }
@@ -3775,6 +3853,63 @@ class _LyricsListState extends ConsumerState<_LyricsList> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _NoLyricsChipButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accentColor;
+  final bool isPrimary;
+  final VoidCallback onTap;
+
+  const _NoLyricsChipButton({
+    required this.icon,
+    required this.label,
+    required this.accentColor,
+    required this.onTap,
+    this.isPrimary = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = isPrimary ? accentColor : Colors.white.withValues(alpha: 0.78);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          decoration: BoxDecoration(
+            color: isPrimary
+                ? accentColor.withValues(alpha: 0.14)
+                : Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isPrimary
+                  ? accentColor.withValues(alpha: 0.45)
+                  : Colors.white.withValues(alpha: 0.12),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: AppFonts.jostStyle(
+                  color: fg,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

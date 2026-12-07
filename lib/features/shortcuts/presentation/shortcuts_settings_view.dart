@@ -20,26 +20,99 @@ class ShortcutsSettingsView extends ConsumerStatefulWidget {
 
 class _ShortcutsSettingsViewState
     extends ConsumerState<ShortcutsSettingsView> {
+  final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   ShortcutCategory? _selectedCategory;
+  bool _isCapturingKeyFilter = false;
+  AppKeyCombo? _capturedKeyFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleKeyFilterEvent);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKeyFilterEvent);
+    if (_isCapturingKeyFilter) {
+      ref.read(isShortcutFilterCapturingProvider.notifier).state = false;
+    }
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _setCaptureMode(bool capturing) {
+    setState(() {
+      _isCapturingKeyFilter = capturing;
+      if (capturing) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+    });
+    ref.read(isShortcutFilterCapturingProvider.notifier).state = capturing;
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _capturedKeyFilter = null;
+      _isCapturingKeyFilter = false;
+    });
+    ref.read(isShortcutFilterCapturingProvider.notifier).state = false;
+  }
+
+  bool _handleKeyFilterEvent(KeyEvent event) {
+    if (!_isCapturingKeyFilter || !mounted) return false;
+    if (event is! KeyDownEvent) return false;
+
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      _setCaptureMode(false);
+      return true;
+    }
+    if (AppKeyCombo.isModifierKey(key)) {
+      return false;
+    }
+
+    final combo = AppKeyCombo(
+      key: key,
+      isCtrl: HardwareKeyboard.instance.isControlPressed,
+      isAlt: HardwareKeyboard.instance.isAltPressed,
+      isShift: HardwareKeyboard.instance.isShiftPressed,
+      isMeta: HardwareKeyboard.instance.isMetaPressed,
+    );
+
+    _searchController.text = combo.displayString;
+    setState(() {
+      _capturedKeyFilter = combo;
+      _searchQuery = combo.displayString;
+      _isCapturingKeyFilter = false;
+    });
+    ref.read(isShortcutFilterCapturingProvider.notifier).state = false;
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
     ref.watch(shortcutsProvider);
     final notifier = ref.read(shortcutsProvider.notifier);
     final theme = Theme.of(context);
+    final globalCount = AppShortcutAction.all
+        .where((a) => a.category == ShortcutCategory.global)
+        .length;
 
     final filteredActions = AppShortcutAction.all.where((action) {
       if (_selectedCategory != null && action.category != _selectedCategory) {
         return false;
       }
-      if (_searchQuery.trim().isEmpty) return true;
-      final q = _searchQuery.toLowerCase();
-      final combo = notifier.getBinding(action);
-      return action.title.toLowerCase().contains(q) ||
-          action.description.toLowerCase().contains(q) ||
-          action.category.label.toLowerCase().contains(q) ||
-          (combo != null && combo.displayString.toLowerCase().contains(q));
+      return AppKeyCombo.matchesActionSearch(
+        action: action,
+        primary: notifier.getBinding(action),
+        isCustomized: notifier.isCustomized(action),
+        query: _searchQuery,
+        comboFilter: _capturedKeyFilter,
+      );
     }).toList();
 
     final categories = ShortcutCategory.values.where((cat) {
@@ -181,10 +254,16 @@ class _ShortcutsSettingsViewState
                           children: [
                             TextButton.icon(
                               onPressed: () {
+                                _searchController.clear();
                                 setState(() {
                                   _selectedCategory = ShortcutCategory.global;
                                   _searchQuery = '';
+                                  _capturedKeyFilter = null;
+                                  _isCapturingKeyFilter = false;
                                 });
+                                ref
+                                    .read(isShortcutFilterCapturingProvider.notifier)
+                                    .state = false;
                               },
                               icon: Icon(
                                 LucideIcons.slidersHorizontal,
@@ -192,7 +271,7 @@ class _ShortcutsSettingsViewState
                                 color: theme.colorScheme.primary,
                               ),
                               label: Text(
-                                'View & Edit 8 Global Shortcuts',
+                                'View & Edit $globalCount Global Shortcuts',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -219,12 +298,24 @@ class _ShortcutsSettingsViewState
               child: Column(
                 children: [
                   TextField(
-                    onChanged: (val) => setState(() => _searchQuery = val),
+                    controller: _searchController,
+                    readOnly: _isCapturingKeyFilter,
+                    onTap: _isCapturingKeyFilter
+                        ? () => _setCaptureMode(false)
+                        : null,
+                    onChanged: (val) => setState(() {
+                      _capturedKeyFilter = null;
+                      _searchQuery = val;
+                    }),
                     style: const TextStyle(color: Colors.white, fontSize: 13.5),
                     decoration: InputDecoration(
-                      hintText: 'Search actions or shortcut keys...',
+                      hintText: _isCapturingKeyFilter
+                          ? 'Press any shortcut keys to filter... (Esc to cancel)'
+                          : 'Search actions or type/press shortcut keys...',
                       hintStyle: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.35),
+                        color: _isCapturingKeyFilter
+                            ? theme.colorScheme.primary.withValues(alpha: 0.85)
+                            : Colors.white.withValues(alpha: 0.35),
                         fontSize: 13.5,
                       ),
                       prefixIcon: const Icon(
@@ -232,14 +323,41 @@ class _ShortcutsSettingsViewState
                         color: Colors.white38,
                         size: 18,
                       ),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(LucideIcons.x, size: 16, color: Colors.white38),
-                              onPressed: () => setState(() => _searchQuery = ''),
-                            )
-                          : null,
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Tooltip(
+                            message: _isCapturingKeyFilter
+                                ? 'Listening for shortcut keys (Esc to cancel)'
+                                : 'Filter by pressing shortcut keys',
+                            child: IconButton(
+                              icon: Icon(
+                                LucideIcons.keyboard,
+                                size: 17,
+                                color: _isCapturingKeyFilter
+                                    ? theme.colorScheme.primary
+                                    : Colors.white54,
+                              ),
+                              onPressed: () =>
+                                  _setCaptureMode(!_isCapturingKeyFilter),
+                            ),
+                          ),
+                          if (_searchQuery.isNotEmpty ||
+                              _capturedKeyFilter != null)
+                            IconButton(
+                              icon: const Icon(
+                                LucideIcons.x,
+                                size: 16,
+                                color: Colors.white38,
+                              ),
+                              onPressed: _clearSearch,
+                            ),
+                        ],
+                      ),
                       filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.04),
+                      fillColor: _isCapturingKeyFilter
+                          ? theme.colorScheme.primary.withValues(alpha: 0.08)
+                          : Colors.white.withValues(alpha: 0.04),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 12,
@@ -253,7 +371,9 @@ class _ShortcutsSettingsViewState
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
                         borderSide: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.08),
+                          color: _isCapturingKeyFilter
+                              ? theme.colorScheme.primary.withValues(alpha: 0.65)
+                              : Colors.white.withValues(alpha: 0.08),
                         ),
                       ),
                       focusedBorder: OutlineInputBorder(

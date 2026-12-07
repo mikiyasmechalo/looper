@@ -1,32 +1,25 @@
-# 🎵 Looper Player v1.0.0-beta.2 (Desktop Release)
+# 🎵 Looper Player v1.0.0-beta.3 (Desktop Release)
 
-We are pleased to announce the second beta release of **Looper Player** (`v1.0.0-beta.2`), featuring an intelligent Quick Picks recommendation overhaul, queue switching auto-focus, universal control polish, mini-player refinements, and major stability and lifecycle improvements.
+We are pleased to announce the third beta release of **Looper Player** (`v1.0.0-beta.3`), featuring Windows & Mini-Player refinements, unified audio visualizers, album/library accuracy fixes, offline embedded lyrics extraction, global focus hotkeys, and equalizer improvements.
 
 ---
 
-## ✨ What's New in v1.0.0-beta.2
+## ✨ What's New in v1.0.0-beta.3
 
-### 🎲 Quick Picks Recommendation Overhaul
-* **Randomized Top Songs Pool**: Top played tracks are no longer chosen in strict, predictable 1–6 rank order. Looper now draws and shuffles from an expanded pool of up to 50 top played tracks, allowing less-played favorites (ranks 6–40) to be discovered alongside top tracks.
-* **Dedicated Random Discovery Pool**: 50% of the quick picks slots on the homescreen are now drawn from a dedicated pool of random songs strictly outside your top songs, giving you an even richer mix of fresh discoveries every session.
-* **Balanced 6-Slot Cycle**: Round-robin interleaved with top songs, random discovery, recently added, and favorites.
+### 🎛️ Equalizer & Playback Polish
+* **EQ Persistence & Fine-Grained Control**: Fixed Equalizer edits and DSP effect toggles resetting when toggling EQ off and back on, and added `0.25 dB` mouse-wheel adjustments across the 18-band sliders, interactive graph, and Pre-amp without scrolling the page.
+* **Windows Action Center (SMTC) Artwork Fix**: Sequenced media session updates and flushed artwork transitions on Windows so consecutive tracks sharing cover art reliably display thumbnails.
+* **Unified Visualizers & Graceful Shutdown**: Consolidated visualizer engines and improved exit teardown to prevent audio cutouts and shutdown lag.
 
-### 📋 Queue Page Auto-Scroll on Switch
-* **Instant Song Centering**: When switching between saved queues using the dropdown queue switcher on the Queue page, the view automatically and smoothly scrolls to and centers the currently active song in the newly selected queue.
+### 🎤 Offline Embedded & Local Lyrics Improvements
+* **Pure-Dart Container Extraction**: Embedded lyrics now extract directly across ID3v2 (`SYLT`, `USLT`, `TXXX`), FLAC (`VORBIS_COMMENT`), OGG/Opus (`OpusTags`, `\x03vorbis`), MP4/M4A/ALAC (`©lyr`, `----`), and WAV/AIFF (`id3 `) without requiring an external `ffprobe` binary.
+* **Better Empty & Offline States**: Empty or metadata-only `.lrc`/`.txt` files no longer show a blank screen, No-Lyrics recovery offers **Enable Internet Access** when offline alongside provider and import actions, and lyrics popups surface when internet access is disabled.
 
-### 🎛️ Control Deck & Player Bar Polish
-* **Universal Hover Glow & Hand Cursors**: Added subtle circular backdrop hover glow, hand pointer cursor, and hover brightening across all player bar control buttons (Shuffle, Repeat, Previous, Play/Pause, Next, Favorite, Lyrics, Queue, and Fullscreen).
-* **Volume Button Tooltip**: Added hand cursor and explicit `"Mute"` / `"Unmute"` tooltip for the volume button across inline, anchor, and popup modes.
-
-### 🪟 Mini-Player Polish & Bug Fixes
-* **True Position Persistence**: Opening the queue drawer while the corner mini-player is at the bottom edge no longer causes the shifted-up coordinates to overwrite your saved resting corner position when closing or restoring to the normal player.
-* **Vertical Alignment Centering**: Standardized corner mini-player collapsed height and centered the header row layout to eliminate top/bottom margin disparities and RenderFlex overflows.
-* **Instrumental Gap Animation in Lyrics**: Empty lines and musical gaps in both standard and corner mini-player lyrics now render a beat-pulsing, bouncing music note icon ("♫"), matching fullscreen lyrics.
-
-### 🛡️ Stability & Lifecycle Hardening
-* **Defunct Lifecycle Error Guard**: Replaced Riverpod subscriptions inside rapid-cycling animated lyric glyphs with pure stateful widgets, eliminating `_lifecycleState != _ElementLifecycle.defunct` assertions during track skipping (`skipNext()`) and window focus blur transitions.
-* **GlobalKey Lifecycle Cleanliness**: Dynamic lyric line GlobalKey caches are now systematically cleared between songs to eliminate key collisions across track transitions.
-* **Context Menu Deduplication**: Consolidated default shell ProgID verb handlers to eliminate duplicate context menu entries on Windows desktop.
+### ⌨️ Shortcuts, Mini Players & Window Behavior
+* **Global Bring-to-Focus Hotkey (`Ctrl + Alt + L`)**: Added a customizable system-wide shortcut to restore and focus Looper from anywhere.
+* **Shortcut Key Search & Press-to-Filter**: Keyboard shortcut search now supports key strings, aliases, unbound states, and direct keypress capture filtering.
+* **Mini-Player & Close UX**: Exiting to mini-player cleanly pops full-screen subroutes first, right-click menus handle trackpad taps/dismissal properly alongside custom tray popup controls, and **Shift+Click** on any Close button force-quits even when Close-to-Tray is enabled.
+* **Windows Taskbar & Aero Peek**: Improved rounded corners, thumbnail framing, Alt+Tab taskbar visibility toggles, and startup window restoration.
 
 ---
 
@@ -37,10 +30,10 @@ We are pleased to announce the second beta release of **Looper Player** (`v1.0.0
 * **Portable (`looper-windows-x64-portable.zip`)**: Extract and launch `looper_player.exe` directly from any folder or USB drive with zero installation.
 
 ### 🐧 Linux (x86_64)
-* **Debian / Ubuntu / Linux Mint**: Download and install `looper_1.0.0-beta.2_amd64.deb` (`sudo dpkg -i looper_*.deb`).
-* **Fedora / RHEL / openSUSE**: Download and install `looper-1.0.0-beta.2.x86_64.rpm` (`sudo rpm -i looper-*.rpm`).
-* **Universal AppImage**: Download `looper-1.0.0-beta.2-x86_64.AppImage`, run `chmod +x`, and execute anywhere.
-* **Portable Tarball**: Download `looper-player-1.0.0-beta.2-linux-x64.tar.gz` and extract anywhere.
+* **Debian / Ubuntu / Linux Mint**: Download and install `looper_1.0.0-beta.3_amd64.deb` (`sudo dpkg -i looper_*.deb`).
+* **Fedora / RHEL / openSUSE**: Download and install `looper-1.0.0-beta.3.x86_64.rpm` (`sudo rpm -i looper-*.rpm`).
+* **Universal AppImage**: Download `looper-1.0.0-beta.3-x86_64.AppImage`, run `chmod +x`, and execute anywhere.
+* **Portable Tarball**: Download `looper-player-1.0.0-beta.3-linux-x64.tar.gz` and extract anywhere.
 
 > [!NOTE]  
 > **Linux Prerequisite**: Ensure `libmpv` is installed on your distribution:

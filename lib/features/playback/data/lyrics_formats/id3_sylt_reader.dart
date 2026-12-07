@@ -37,7 +37,7 @@ class Id3SyltReader {
     try {
       file = await File(path).open();
       final header = await file.read(10);
-      final size = _tagSize(header);
+      final size = tagSize(header);
       if (size == null || size > _maxTagBytes) return null;
       final data = await file.read(size);
       return fromTag(Uint8List.fromList([...header, ...data]));
@@ -48,17 +48,89 @@ class Id3SyltReader {
     }
   }
 
+  /// Synced lyrics in [tag] (`SYLT` / `SLT`), or null.
+  static String? fromTag(Uint8List tag) => fromTagSynced(tag);
+
   /// The synced lyrics in [tag] - a file's bytes from its `ID3` header on,
   /// anything after the tag ignored - as LRC, or null.
-  static String? fromTag(Uint8List tag) {
+  static String? fromTagSynced(Uint8List tag) {
     try {
-      return _fromTag(tag);
+      String? best;
+      String? fallback;
+      _walkFrames(tag, (id, body) {
+        if (id != 'SYLT' && id != 'SLT') return false;
+        if (body.length < 6 || body[4] != _timestampMs) return false;
+        final contentType = body[5];
+        if (contentType != _contentLyrics &&
+            contentType != _contentOther &&
+            contentType != _contentTranscription) {
+          return false;
+        }
+        final lrc = _toLrc(body);
+        if (lrc == null) return false;
+        if (contentType == _contentLyrics) {
+          best = lrc;
+          return true;
+        }
+        fallback ??= lrc;
+        return false;
+      });
+      return best ?? fallback;
     } catch (_) {
       return null;
     }
   }
 
-  static int? _tagSize(List<int> header) {
+  /// Synced (`SYLT`) or unsynchronised (`USLT` / `TXXX` lyrics) text in [tag],
+  /// preferring synced `SYLT` or timed LRC text over plain text.
+  static String? readLyricsFromTag(
+    Uint8List tag, {
+    bool Function(String key)? isLyricsKey,
+  }) {
+    try {
+      final synced = fromTagSynced(tag);
+      if (synced != null && synced.trim().isNotEmpty) return synced;
+
+      String? timedText;
+      String? plainText;
+      final timePattern = RegExp(r'\[\d{1,3}:\d{2}(?:[:\.]\d{2,3})?\]');
+
+      _walkFrames(tag, (id, body) {
+        String? candidate;
+        if (id == 'USLT' || id == 'ULT') {
+          candidate = _parseUslt(body);
+        } else if (id == 'TXXX' || id == 'TXX') {
+          candidate = _parseTxxx(body, isLyricsKey: isLyricsKey);
+        }
+        if (candidate == null || candidate.trim().isEmpty) return false;
+        if (timePattern.hasMatch(candidate)) {
+          timedText = candidate;
+          return true;
+        }
+        plainText ??= candidate;
+        return false;
+      });
+
+      return timedText ?? plainText;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads raw ID3v2 tag bytes starting at [offset] inside an already opened file.
+  static Future<Uint8List?> readTagBytesFromRaf(
+    RandomAccessFile file, {
+    int offset = 0,
+  }) async {
+    await file.setPosition(offset);
+    final header = await file.read(10);
+    final size = tagSize(header);
+    if (size == null || size > _maxTagBytes) return null;
+    final data = await file.read(size);
+    return Uint8List.fromList([...header, ...data]);
+  }
+
+  static int? tagSize(List<int> header) {
     if (header.length < 10) return null;
     if (header[0] != 0x49 || header[1] != 0x44 || header[2] != 0x33) {
       return null;
@@ -66,11 +138,14 @@ class Id3SyltReader {
     return _syncSafe(header, 6);
   }
 
-  static String? _fromTag(Uint8List tag) {
-    final size = _tagSize(tag);
-    if (size == null) return null;
+  static void _walkFrames(
+    Uint8List tag,
+    bool Function(String id, Uint8List body) onFrame,
+  ) {
+    final size = tagSize(tag);
+    if (size == null) return;
     final version = tag[3];
-    if (version < 2 || version > 4) return null;
+    if (version < 2 || version > 4) return;
     final flags = tag[5];
     final tagUnsync = flags & 0x80 != 0;
 
@@ -86,16 +161,15 @@ class Id3SyltReader {
     var pos = 0;
     if (flags & 0x40 != 0) {
       // v2.2 used this bit for a compression scheme that was never defined.
-      if (version == 2) return null;
-      if (data.length < 4) return null;
+      if (version == 2) return;
+      if (data.length < 4) return;
       pos = version == 3 ? 4 + _uint32(data, 0) : _syncSafe(data, 0);
+      if (pos < 0 || pos >= data.length) return;
     }
 
     final idLength = version == 2 ? 3 : 4;
     final headerLength = version == 2 ? 6 : 10;
-    final wanted = version == 2 ? 'SLT' : 'SYLT';
 
-    String? fallback;
     while (pos + headerLength <= data.length) {
       if (data[pos] == 0) break; // padding
       final id = String.fromCharCodes(data, pos, pos + idLength);
@@ -109,7 +183,6 @@ class Id3SyltReader {
       final end = start + frameSize;
       if (frameSize <= 0 || end > data.length) break;
       pos = end;
-      if (id != wanted) continue;
 
       final body = _frameBody(
         Uint8List.sublistView(data, start, end),
@@ -117,20 +190,58 @@ class Id3SyltReader {
         formatFlags,
         tagUnsync,
       );
-      if (body == null || body.length < 6) continue;
-      if (body[4] != _timestampMs) continue;
-      final contentType = body[5];
-      if (contentType != _contentLyrics &&
-          contentType != _contentOther &&
-          contentType != _contentTranscription) {
-        continue;
-      }
-      final lrc = _toLrc(body);
-      if (lrc == null) continue;
-      if (contentType == _contentLyrics) return lrc;
-      fallback ??= lrc;
+      if (body == null) continue;
+      if (onFrame(id, body)) return;
     }
-    return fallback;
+  }
+
+  static String? _parseUslt(Uint8List body) {
+    if (body.length < 5) return null;
+    final encoding = body[0];
+    if (encoding > 3) return null;
+    final wide = encoding == 1 || encoding == 2;
+    // encoding (1) | language (3) | descriptor\0 | lyrics text
+    final descEnd = _terminator(body, 4, wide);
+    if (descEnd < 0) return null;
+    final textStart = descEnd + (wide ? 2 : 1);
+    if (textStart >= body.length) return null;
+    final text = _decode(body, textStart, body.length, encoding)
+        .replaceAll('\x00', '')
+        .replaceAll('\r', '')
+        .trim();
+    return text.isEmpty ? null : text;
+  }
+
+  static String? _parseTxxx(
+    Uint8List body, {
+    bool Function(String key)? isLyricsKey,
+  }) {
+    if (body.length < 2) return null;
+    final encoding = body[0];
+    if (encoding > 3) return null;
+    final wide = encoding == 1 || encoding == 2;
+    final descEnd = _terminator(body, 1, wide);
+    if (descEnd < 0) return null;
+    final desc = _decode(body, 1, descEnd, encoding)
+        .replaceAll('\x00', '')
+        .trim()
+        .toLowerCase();
+    final matches = isLyricsKey != null
+        ? isLyricsKey(desc)
+        : (desc == 'lyrics' ||
+              desc == 'unsyncedlyrics' ||
+              desc == 'unsynced lyrics' ||
+              desc == 'syncedlyrics' ||
+              desc == 'synced lyrics' ||
+              desc == 'uslt');
+    if (!matches) return null;
+    final valueStart = descEnd + (wide ? 2 : 1);
+    if (valueStart >= body.length) return null;
+    final text = _decode(body, valueStart, body.length, encoding)
+        .replaceAll('\x00', '')
+        .replaceAll('\r', '')
+        .trim();
+    return text.isEmpty ? null : text;
   }
 
   /// The frame's content with its format flags undone, or null when it is

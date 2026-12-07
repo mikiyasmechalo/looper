@@ -239,9 +239,9 @@ class _StandardMiniPlayerState extends ConsumerState<StandardMiniPlayer>
               ),
               _WindowBtn(
                 icon: LucideIcons.x,
-                tooltip: 'Close',
+                tooltip: 'Close (Shift+Click to quit)',
                 hoverColor: Colors.red,
-                onTap: windowManager.close,
+                onTap: () => SystemTrayService.instance.requestWindowClose(),
               ),
             ],
           ),

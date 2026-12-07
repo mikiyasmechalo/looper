@@ -32,13 +32,12 @@ class _ShortcutsCheatsheetDialogState
     final theme = Theme.of(context);
 
     final filteredActions = AppShortcutAction.all.where((action) {
-      if (_searchQuery.trim().isEmpty) return true;
-      final q = _searchQuery.toLowerCase();
-      final combo = notifier.getBinding(action);
-      return action.title.toLowerCase().contains(q) ||
-          action.description.toLowerCase().contains(q) ||
-          action.category.label.toLowerCase().contains(q) ||
-          (combo != null && combo.displayString.toLowerCase().contains(q));
+      return AppKeyCombo.matchesActionSearch(
+        action: action,
+        primary: notifier.getBinding(action),
+        isCustomized: notifier.isCustomized(action),
+        query: _searchQuery,
+      );
     }).toList();
 
     final categories = ShortcutCategory.values.where((cat) {

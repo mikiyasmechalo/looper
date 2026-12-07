@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -349,12 +350,18 @@ class EqualizerScreen extends ConsumerWidget {
                                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                                         children: List.generate(18, (index) {
                                           final gain = eqState.currentSongGains[index];
+                                          final formatted = _formatDbValue(gain);
                                           return Expanded(
                                             child: Center(
                                               child: Text(
-                                                '${gain.round() > 0 ? "+" : ""}${gain.round()}',
+                                                formatted,
+                                                maxLines: 1,
                                                 style: AppFonts.jostStyle(
-                                                  fontSize: 9,
+                                                  fontSize: formatted.length >= 6
+                                                      ? 7.5
+                                                      : (formatted.contains('.')
+                                                            ? 8.5
+                                                            : 9),
                                                   fontWeight: FontWeight.bold,
                                                   color: eqState.enabled ? Colors.white60 : Colors.white24,
                                                 ),
@@ -391,29 +398,42 @@ class EqualizerScreen extends ConsumerWidget {
                                                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                                                 children: List.generate(18, (index) {
                                                   return Expanded(
-                                                    child: EqualizerSliderTrack(
-                                                      gain: eqState.currentSongGains[index],
+                                                    child: _EqScrollAdjustRegion(
                                                       enabled: eqState.enabled,
-                                                      onChanged: (val) {
-                                                        // Snap to zero logic
-                                                        double finalizedVal = val;
-                                                        if (val.abs() < 0.8) {
-                                                          finalizedVal = 0.0;
-                                                        }
-
-                                                        final oldInt = eqState.currentSongGains[index].round();
-                                                        final newInt = finalizedVal.round();
-
-                                                        if (newInt != oldInt) {
-                                                          if (newInt == 0) {
-                                                            HapticFeedback.mediumImpact(); // Snapped to zero!
+                                                      onScrollStep: (steps) {
+                                                        _stepEqualizerValue(
+                                                          eqNotifier: eqNotifier,
+                                                          bandIndex: index,
+                                                          current: eqState.currentSongGains[index],
+                                                          stepDelta: steps * 0.25,
+                                                          min: -20.0,
+                                                          max: 20.0,
+                                                        );
+                                                      },
+                                                      child: EqualizerSliderTrack(
+                                                        gain: eqState.currentSongGains[index],
+                                                        enabled: eqState.enabled,
+                                                        onChanged: (val) {
+                                                          // Snap to zero logic
+                                                          double finalizedVal = val;
+                                                          if (val.abs() < 0.8) {
+                                                            finalizedVal = 0.0;
                                                           }
-                                                        }
-                                                        eqNotifier.setBandGain(index, finalizedVal);
-                                                      },
-                                                      onDragEnd: () {
-                                                        eqNotifier.applyEqualizerInstant();
-                                                      },
+
+                                                          final oldInt = eqState.currentSongGains[index].round();
+                                                          final newInt = finalizedVal.round();
+
+                                                          if (newInt != oldInt) {
+                                                            if (newInt == 0) {
+                                                              HapticFeedback.mediumImpact(); // Snapped to zero!
+                                                            }
+                                                          }
+                                                          eqNotifier.setBandGain(index, finalizedVal);
+                                                        },
+                                                        onDragEnd: () {
+                                                          eqNotifier.applyEqualizerInstant();
+                                                        },
+                                                      ),
                                                     ),
                                                   );
                                                 }),
@@ -477,7 +497,7 @@ class EqualizerScreen extends ConsumerWidget {
                                   ),
                                   const Spacer(),
                                   Text(
-                                    '${eqState.preampGain.round() > 0 ? "+" : ""}${eqState.preampGain.round()} dB',
+                                    '${_formatDbValue(eqState.preampGain)} dB',
                                     style: AppFonts.jostStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.bold,
@@ -487,31 +507,44 @@ class EqualizerScreen extends ConsumerWidget {
                                 ],
                               ),
                               const SizedBox(height: 8),
-                              SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  activeTrackColor: accentColor,
-                                  inactiveTrackColor: Colors.white.withValues(alpha: 0.08),
-                                  thumbColor: Colors.white,
-                                  trackHeight: 3.5,
-                                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-                                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                                ),
-                                child: Slider(
-                                  value: eqState.preampGain,
-                                  min: -12.0,
-                                  max: 12.0,
-                                  divisions: 24,
-                                  onChanged: (val) {
-                                    double finalized = val;
-                                    if (val.abs() < 0.5) finalized = 0.0;
-                                    if (eqState.preampGain.round() != finalized.round() && finalized.round() == 0) {
-                                      HapticFeedback.mediumImpact();
-                                    }
-                                    eqNotifier.setBandGain(18, finalized);
-                                  },
-                                  onChangeEnd: (_) {
-                                    eqNotifier.applyEqualizerInstant();
-                                  },
+                              _EqScrollAdjustRegion(
+                                enabled: eqState.enabled,
+                                onScrollStep: (steps) {
+                                  _stepEqualizerValue(
+                                    eqNotifier: eqNotifier,
+                                    bandIndex: 18,
+                                    current: eqState.preampGain,
+                                    stepDelta: steps * 0.25,
+                                    min: -12.0,
+                                    max: 12.0,
+                                  );
+                                },
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    activeTrackColor: accentColor,
+                                    inactiveTrackColor: Colors.white.withValues(alpha: 0.08),
+                                    thumbColor: Colors.white,
+                                    trackHeight: 3.5,
+                                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+                                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                                  ),
+                                  child: Slider(
+                                    value: eqState.preampGain.clamp(-12.0, 12.0),
+                                    min: -12.0,
+                                    max: 12.0,
+                                    divisions: 96,
+                                    onChanged: (val) {
+                                      double finalized = val;
+                                      if (val.abs() < 0.12) finalized = 0.0;
+                                      if (eqState.preampGain != 0.0 && finalized == 0.0) {
+                                        HapticFeedback.mediumImpact();
+                                      }
+                                      eqNotifier.setBandGain(18, finalized);
+                                    },
+                                    onChangeEnd: (_) {
+                                      eqNotifier.applyEqualizerInstant();
+                                    },
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 16),
@@ -1921,6 +1954,28 @@ class _InteractiveEqualizerGraphState
 
         return Listener(
           behavior: HitTestBehavior.opaque,
+          onPointerSignal: (event) {
+            if (!widget.eqState.enabled || event is! PointerScrollEvent) return;
+            GestureBinding.instance.pointerSignalResolver.register(event, (
+              PointerSignalEvent resolved,
+            ) {
+              if (resolved is! PointerScrollEvent) return;
+              final dy = resolved.scrollDelta.dy;
+              if (dy == 0) return;
+              final index = (resolved.localPosition.dx / colWidth)
+                  .floor()
+                  .clamp(0, 17);
+              final stepDelta = dy < 0 ? 0.25 : -0.25;
+              _stepEqualizerValue(
+                eqNotifier: widget.eqNotifier,
+                bandIndex: index,
+                current: widget.eqState.currentSongGains[index],
+                stepDelta: stepDelta,
+                min: -20.0,
+                max: 20.0,
+              );
+            });
+          },
           onPointerDown: (event) {
             if (!widget.eqState.enabled) return;
             HapticFeedback.selectionClick();
@@ -1987,6 +2042,68 @@ class _InteractiveEqualizerGraphState
     }
     
     widget.eqNotifier.setBandGain(index, gain);
+  }
+}
+
+String _formatDbValue(double val) {
+  final snapped = (val * 4).round() / 4.0;
+  if (snapped.abs() < 0.001) return '0';
+  final isWhole = (snapped - snapped.roundToDouble()).abs() < 0.001;
+  final isHalf = ((snapped * 2) - (snapped * 2).roundToDouble()).abs() < 0.001;
+  final body = isWhole
+      ? '${snapped.round().abs()}'
+      : isHalf
+      ? snapped.abs().toStringAsFixed(1)
+      : snapped.abs().toStringAsFixed(2);
+  return '${snapped > 0 ? "+" : "-"}$body';
+}
+
+void _stepEqualizerValue({
+  required EqualizerNotifier eqNotifier,
+  required int bandIndex,
+  required double current,
+  required double stepDelta,
+  required double min,
+  required double max,
+}) {
+  final raw = (current + stepDelta).clamp(min, max);
+  double snapped = (raw * 4).round() / 4.0;
+  if (snapped.abs() < 0.001) snapped = 0.0;
+  if (current != 0.0 && snapped == 0.0) {
+    HapticFeedback.mediumImpact();
+  }
+  eqNotifier.setBandGain(bandIndex, snapped);
+  eqNotifier.applyEqualizerInstant();
+}
+
+class _EqScrollAdjustRegion extends StatelessWidget {
+  final bool enabled;
+  final ValueChanged<int> onScrollStep;
+  final Widget child;
+
+  const _EqScrollAdjustRegion({
+    required this.enabled,
+    required this.onScrollStep,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: (event) {
+        if (!enabled || event is! PointerScrollEvent) return;
+        GestureBinding.instance.pointerSignalResolver.register(event, (
+          PointerSignalEvent resolved,
+        ) {
+          if (resolved is! PointerScrollEvent) return;
+          final dy = resolved.scrollDelta.dy;
+          if (dy == 0) return;
+          onScrollStep(dy < 0 ? 1 : -1);
+        });
+      },
+      child: child,
+    );
   }
 }
 

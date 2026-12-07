@@ -433,9 +433,9 @@ class _CornerWidgetPlayerState extends ConsumerState<CornerWidgetPlayer>
                   const SizedBox(width: 4),
                   _ActionIconBtn(
                     icon: LucideIcons.x,
-                    tooltip: 'Close',
+                    tooltip: 'Close (Shift+Click to quit)',
                     hoverColor: Colors.red.withValues(alpha: 0.7),
-                    onTap: () => windowManager.close(),
+                    onTap: () => SystemTrayService.instance.requestWindowClose(),
                   ),
                 ],
               ),
@@ -1257,9 +1257,10 @@ class _AlbumArtWithControlsState extends ConsumerState<_AlbumArtWithControls> {
                       const SizedBox(width: 4),
                       _WindowBtn(
                         icon: LucideIcons.x,
-                        tooltip: 'Close',
+                        tooltip: 'Close (Shift+Click to quit)',
                         hoverColor: Colors.red.withValues(alpha: 0.8),
-                        onTap: windowManager.close,
+                        onTap: () =>
+                            SystemTrayService.instance.requestWindowClose(),
                       ),
                     ],
                   ),

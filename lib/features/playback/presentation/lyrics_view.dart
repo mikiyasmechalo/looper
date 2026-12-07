@@ -248,7 +248,8 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 ),
                 child: lyricsState.isLoading
                     ? const LyricsSkeleton(key: ValueKey('loading'))
-                    : lyricsState.rawLrc == null
+                    : (lyricsState.rawLrc == null ||
+                          lyricsState.parsedLines.isEmpty)
                     ? KeyedSubtree(
                         key: const ValueKey('empty'),
                         child: _buildNoLyricsState(
@@ -287,6 +288,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     final song = desktop != null
         ? desktop.song
         : ref.watch(playbackProvider.select((s) => s.currentSong));
+    final isInternetEnabled = ref.watch(
+      settingsProvider.select((s) => s.enableInternet),
+    );
 
     return Center(
       child: Padding(
@@ -357,24 +361,86 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
               l10n.lyricsNotAvailable,
               textAlign: TextAlign.center,
               style: AppFonts.spaceGroteskStyle(
-                color: Colors.white.withValues(alpha: 0.75),
-                fontSize: 18,
+                color: Colors.white.withValues(alpha: 0.82),
+                fontSize: 19,
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (song != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                song.artist != null && song.artist!.isNotEmpty
+                    ? '${song.title} — ${song.artist}'
+                    : song.title,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppFonts.jostStyle(
+                  color: Colors.white.withValues(alpha: 0.52),
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Text(
-              l10n.lyricsNotAvailableHint,
+              !isInternetEnabled
+                  ? 'Internet access is off — enable internet access to search online, or import a local .lrc / .txt file.'
+                  : l10n.lyricsNotAvailableHint,
               textAlign: TextAlign.center,
               style: AppFonts.jostStyle(
-                color: Colors.white.withValues(alpha: 0.4),
+                color: Colors.white.withValues(alpha: 0.42),
                 fontSize: 13,
               ),
             ),
-            const SizedBox(height: 28),
+            const SizedBox(height: 26),
             if (song != null)
-              _ImportLyricsButton(
-                onTap: () => _importLyricsFile(context, song),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (isInternetEnabled)
+                    _NoLyricsActionButton(
+                      icon: LucideIcons.search,
+                      label: 'Search Online',
+                      isPrimary: true,
+                      onTap: () {
+                        AppHaptics.selection();
+                        ref
+                            .read(lyricsProvider.notifier)
+                            .fetchForSong(song, force: true);
+                      },
+                    )
+                  else
+                    _NoLyricsActionButton(
+                      icon: LucideIcons.globe,
+                      label: 'Enable Internet Access',
+                      isPrimary: true,
+                      onTap: () async {
+                        AppHaptics.medium();
+                        await ref
+                            .read(settingsProvider.notifier)
+                            .updateEnableInternet(true);
+                        ref
+                            .read(lyricsProvider.notifier)
+                            .fetchForSong(song, force: true);
+                      },
+                    ),
+                  _NoLyricsActionButton(
+                    icon: LucideIcons.slidersHorizontal,
+                    label: l10n.changeLyricsProvider,
+                    onTap: () {
+                      AppHaptics.selection();
+                      showLyricsMenuDialog(context, ref, song);
+                    },
+                  ),
+                  _NoLyricsActionButton(
+                    icon: LucideIcons.filePlus,
+                    label: l10n.importLyricsFile,
+                    onTap: () => _importLyricsFile(context, song),
+                  ),
+                ],
               ),
           ],
         ),
@@ -415,15 +481,23 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   }
 }
 
-class _ImportLyricsButton extends StatelessWidget {
+class _NoLyricsActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
   final VoidCallback onTap;
+  final bool isPrimary;
 
-  const _ImportLyricsButton({required this.onTap});
+  const _NoLyricsActionButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.isPrimary = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
     final primary = Theme.of(context).colorScheme.primary;
+    final fg = isPrimary ? primary : Colors.white.withValues(alpha: 0.82);
 
     return Material(
       color: Colors.transparent,
@@ -431,22 +505,28 @@ class _ImportLyricsButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(28),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
           decoration: BoxDecoration(
-            color: primary.withValues(alpha: 0.12),
+            color: isPrimary
+                ? primary.withValues(alpha: 0.14)
+                : Colors.white.withValues(alpha: 0.06),
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: primary.withValues(alpha: 0.4)),
+            border: Border.all(
+              color: isPrimary
+                  ? primary.withValues(alpha: 0.45)
+                  : Colors.white.withValues(alpha: 0.12),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(LucideIcons.filePlus, size: 18, color: primary),
+              Icon(icon, size: 17, color: fg),
               const SizedBox(width: 8),
               Text(
-                l10n.importLyricsFile,
+                label,
                 style: AppFonts.jostStyle(
-                  color: primary,
-                  fontSize: 14,
+                  color: fg,
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),

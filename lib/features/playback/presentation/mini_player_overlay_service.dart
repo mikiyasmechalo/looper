@@ -278,8 +278,9 @@ class MiniPlayerOverlayService {
         ),
       );
 
-      // 6. Restore minimum size once the window is back to full size
+      // 6. Restore minimum size and focus once the window is back to full size
       await windowManager.setMinimumSize(const Size(800, 800));
+      await windowManager.focus();
 
       _wasMaximized = false;
       _wasFullScreen = false;
@@ -363,6 +364,11 @@ class MiniPlayerOverlayService {
     WindowStateService.instance.setTransitioning(true);
 
     try {
+      // Ensure pushed fullscreen routes (Equalizer, Shortcuts, Song Info,
+      // dialogs, etc.) return to HomeScreen before shrinking into mini player.
+      rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+      ref.read(expandedPlayerPanelProvider.notifier).state = null;
+
       // Ensure settings are loaded from disk before reading saved coordinates
       await ref.read(miniPlayerSettingsProvider.notifier).initialization;
 

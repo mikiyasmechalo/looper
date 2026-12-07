@@ -727,6 +727,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
                     'album': nextNext.album ?? 'Unknown Album',
 
+                    if (nextNext.artPath != null) 'art': nextNext.artPath!,
                     if (nextNext.artPath != null) 'artPath': nextNext.artPath!,
 
                     if (nextNext.duration != null)
@@ -1387,7 +1388,11 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
       'album': song.album ?? 'Unknown Album',
 
+      if (song.artPath != null) 'art': song.artPath!,
+
       if (song.artPath != null) 'artPath': song.artPath!,
+
+      'isFavorite': song.isFavorite,
 
       if (song.duration != null) 'duration': song.duration!,
     };

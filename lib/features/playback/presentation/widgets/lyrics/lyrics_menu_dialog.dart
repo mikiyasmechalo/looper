@@ -212,6 +212,39 @@ class _LyricsMenuDialogContent extends ConsumerWidget {
                       synced: isSynced,
                       accent: accent,
                     ),
+                  if (!settings.enableInternet)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: Colors.amber.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            LucideIcons.wifiOff,
+                            size: 13,
+                            color: Colors.amber,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Internet access is off',
+                            style: AppFonts.jostStyle(
+                              color: Colors.amber,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
 

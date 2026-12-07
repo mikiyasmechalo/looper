@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:looper_player/core/db_service.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'lrc_parser.dart';
+import '../domain/lyric_models.dart' as domain_lyrics;
 import 'lyrics_cache.dart';
 import 'lyrics_providers/lyrics_http.dart';
 import 'lyrics_providers/lyrics_provider_info.dart';
@@ -458,20 +459,23 @@ class LyricsFetcher {
     }
 
     if (saved != null && saved.isNotEmpty && saved != notFound) {
-      if (saved.startsWith('[source:')) {
-        await _keepProviderCopy(song, saved);
-        return saved;
+      final cleanSaved = saved.replaceFirst(RegExp(r'^\[source:.*\]\n?'), '');
+      if (_hasUsableLines(cleanSaved)) {
+        if (saved.startsWith('[source:')) {
+          await _keepProviderCopy(song, saved);
+          return saved;
+        }
+        // Self-heal untagged data: older scanners wrote embedded lyrics
+        // untagged, and older editors saved the user's edits untagged. Tag
+        // it once - embedded only when it matches the file's tags, else as
+        // the user's own, so a rescan never replaces an edit.
+        final embedded = await MetadataService.getEmbeddedLyrics(song.path);
+        final tagged = embedded != null && embedded.trim() == saved.trim()
+            ? '[source:embedded]\n$saved'
+            : userLyrics(saved);
+        await _saveToDb(song, tagged);
+        return tagged;
       }
-      // Self-heal untagged data: older scanners wrote embedded lyrics
-      // untagged, and older editors saved the user's edits untagged. Tag
-      // it once - embedded only when it matches the file's tags, else as
-      // the user's own, so a rescan never replaces an edit.
-      final embedded = await MetadataService.getEmbeddedLyrics(song.path);
-      final tagged = embedded != null && embedded.trim() == saved.trim()
-          ? '[source:embedded]\n$saved'
-          : userLyrics(saved);
-      await _saveToDb(song, tagged);
-      return tagged;
     }
 
     // 2. Nothing saved, or a saved "not found": walk the chain. Every
@@ -571,12 +575,16 @@ class LyricsFetcher {
         provider: provider,
       );
 
+  static bool _hasUsableLines(String content) =>
+      content.trim().isNotEmpty &&
+      domain_lyrics.LrcParser.parse(content, Duration.zero).isNotEmpty;
+
   /// Embedded tags, then a sidecar .lrc/.txt next to the song - the first
   /// of them with timestamps, else the first with any lyrics.
   static Future<String?> _readLocal(Song song) async {
     String? untimed;
     final embedded = await MetadataService.getEmbeddedLyrics(song.path);
-    if (embedded != null && embedded.isNotEmpty) {
+    if (embedded != null && _hasUsableLines(embedded)) {
       final tagged = '[source:embedded]\n$embedded';
       if (hasTiming(tagged)) return tagged;
       untimed = tagged;
@@ -584,18 +592,24 @@ class LyricsFetcher {
 
     final songDir = File(song.path).parent.path;
     final baseName = p.basenameWithoutExtension(song.path);
-    for (final path in [
+    final candidates = <String>{
       p.join(songDir, '$baseName.lrc'),
       p.join(songDir, '$baseName.txt'),
       p.join(songDir, 'lyrics', '$baseName.lrc'),
       p.join(songDir, 'lyrics', '$baseName.txt'),
-      p.join(songDir, 'Lyrics', '$baseName.lrc'),
-    ]) {
+      if (!Platform.isWindows) ...[
+        p.join(songDir, 'Lyrics', '$baseName.lrc'),
+        p.join(songDir, 'Lyrics', '$baseName.txt'),
+        p.join(songDir, '$baseName.LRC'),
+        p.join(songDir, 'lyrics', '$baseName.LRC'),
+      ],
+    };
+    for (final path in candidates) {
       try {
         final file = File(path);
         if (await file.exists()) {
-          final content = await file.readAsString();
-          if (content.isEmpty) continue;
+          final content = (await file.readAsString()).replaceFirst('\uFEFF', '');
+          if (!_hasUsableLines(content)) continue;
           final tagged = '[source:local]\n$content';
           if (hasTiming(tagged)) return tagged;
           untimed ??= tagged;

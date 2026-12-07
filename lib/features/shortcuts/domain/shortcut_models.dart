@@ -78,6 +78,95 @@ class AppKeyCombo {
     return parts.join(' + ');
   }
 
+  /// True if this key is solely a modifier key.
+  static bool isModifierKey(LogicalKeyboardKey key) =>
+      key == LogicalKeyboardKey.controlLeft ||
+      key == LogicalKeyboardKey.controlRight ||
+      key == LogicalKeyboardKey.altLeft ||
+      key == LogicalKeyboardKey.altRight ||
+      key == LogicalKeyboardKey.shiftLeft ||
+      key == LogicalKeyboardKey.shiftRight ||
+      key == LogicalKeyboardKey.metaLeft ||
+      key == LogicalKeyboardKey.metaRight;
+
+  /// Normalizes user search text like "ctrl + f" or "CTRL+F" into "ctrl+f".
+  static String normalizeQuery(String raw) =>
+      raw.trim().toLowerCase().replaceAll(RegExp(r'\s*\+\s*'), '+');
+
+  /// Searchable key phrases supporting symbols, aliases, and OS-neutral modifier names.
+  String get searchableText {
+    final lowerParts = <String>[
+      if (isCtrl) 'ctrl',
+      if (isAlt) 'alt',
+      if (isShift) 'shift',
+      if (isMeta) Platform.isMacOS ? 'cmd' : 'win',
+      getKeyLabel(key).toLowerCase(),
+    ];
+    final tokens = <String>[
+      displayString.toLowerCase(),
+      lowerParts.join('+'),
+      lowerParts.join(' '),
+      if (isCtrl) 'control',
+      if (isAlt) 'option',
+      if (isMeta) 'meta win cmd super windows command',
+      if (key == LogicalKeyboardKey.space) 'spacebar',
+      if (key == LogicalKeyboardKey.arrowUp) 'arrowup arrow up uparrow',
+      if (key == LogicalKeyboardKey.arrowDown) 'arrowdown arrow down downarrow',
+      if (key == LogicalKeyboardKey.arrowLeft) 'arrowleft arrow left leftarrow',
+      if (key == LogicalKeyboardKey.arrowRight) 'arrowright arrow right rightarrow',
+      if (key == LogicalKeyboardKey.escape) 'esc escape',
+      if (key == LogicalKeyboardKey.delete) 'del delete',
+      if (key == LogicalKeyboardKey.slash && isShift) '?',
+      if (key == LogicalKeyboardKey.bracketLeft) 'bracketleft [',
+      if (key == LogicalKeyboardKey.bracketRight) 'bracketright ]',
+      if (key == LogicalKeyboardKey.backslash) 'backslash \\',
+    ];
+    return tokens.join(' ');
+  }
+
+  /// Matches typed shortcut text such as "ctrl+f", "shift + right", or "?".
+  bool matchesQuery(String rawQuery) {
+    final norm = normalizeQuery(rawQuery);
+    if (norm.isEmpty) return true;
+    final haystack = searchableText;
+    if (haystack.contains(norm)) return true;
+    final words = norm.split(RegExp(r'[\s+]+')).where((w) => w.isNotEmpty);
+    return words.every((w) => haystack.contains(w));
+  }
+
+  /// Evaluates text + key matching for [action] across its primary and
+  /// active secondary bindings.
+  static bool matchesActionSearch({
+    required AppShortcutAction action,
+    required AppKeyCombo? primary,
+    required bool isCustomized,
+    required String query,
+    AppKeyCombo? comboFilter,
+  }) {
+    final secondary = !isCustomized ? action.defaultSecondary : null;
+    if (comboFilter != null) {
+      return (primary != null && primary == comboFilter) ||
+          (secondary != null && secondary == comboFilter);
+    }
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return true;
+    final q = trimmed.toLowerCase();
+    if (action.title.toLowerCase().contains(q) ||
+        action.description.toLowerCase().contains(q) ||
+        action.category.label.toLowerCase().contains(q)) {
+      return true;
+    }
+    if (primary == null &&
+        ('none'.contains(q) ||
+            'disabled'.contains(q) ||
+            'unbound'.contains(q))) {
+      return true;
+    }
+    if (primary != null && primary.matchesQuery(trimmed)) return true;
+    if (secondary != null && secondary.matchesQuery(trimmed)) return true;
+    return false;
+  }
+
   /// List of badge chips for beautiful UI rendering.
   List<String> get badgeChips {
     final parts = <String>[];
@@ -234,6 +323,13 @@ class AppShortcutAction {
       category: ShortcutCategory.global,
       defaultPrimary: AppKeyCombo(key: LogicalKeyboardKey.keyM, isShift: true, isAlt: true),
       defaultSecondary: AppKeyCombo(key: LogicalKeyboardKey.keyM, isCtrl: true, isAlt: true),
+    ),
+    const AppShortcutAction(
+      id: 'global_bring_to_focus',
+      title: 'Bring Looper to Focus',
+      description: 'Show, restore from tray, and focus the Looper window from anywhere',
+      category: ShortcutCategory.global,
+      defaultPrimary: AppKeyCombo(key: LogicalKeyboardKey.keyL, isCtrl: true, isAlt: true),
     ),
 
     // ─── Playback Controls ──────────────────────────────────────────────────

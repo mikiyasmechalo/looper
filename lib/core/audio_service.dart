@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 import 'dart:math' as math;
 import 'logger_helper.dart';
@@ -15,8 +14,12 @@ class AudioService {
   double _vocalReducerStrength = 1.0;
   String? _customFilterString;
   String? _lastArtPath;
+  Uint8List? _cachedArtBytes;
+  String _cachedArtMime = 'image/jpeg';
   MediaSessionArtwork _lastArtwork = MediaSessionArtwork.embedded;
   String? _lastSessionSignature;
+  String? _lastTrackKey;
+  int _mediaSessionSeq = 0;
   InterruptionPolicy _interruptionPolicy = InterruptionPolicy.pauseAndResume;
 
   Timer? _liveEqThrottleTimer;
@@ -342,6 +345,40 @@ class AudioService {
 
   // --- Playback Controls ---
 
+  MediaSession _buildMediaSession({
+    required String title,
+    required String artist,
+    required String album,
+    required MediaSessionArtwork artwork,
+    required Duration? duration,
+    required bool isFavorite,
+    required InterruptionPolicy policy,
+  }) {
+    return MediaSession(
+      title: title,
+      artist: artist,
+      album: album,
+      artwork: artwork,
+      duration: duration,
+      isFavorite: isFavorite,
+      appName: 'Looper Player',
+      desktopEntry: 'looper_player',
+      autoApplyPlaylistNavigation: false,
+      actions: const {
+        MediaAction.play,
+        MediaAction.pause,
+        MediaAction.playPause,
+        MediaAction.next,
+        MediaAction.previous,
+        MediaAction.seek,
+        MediaAction.like,
+        MediaAction.setShuffle,
+        MediaAction.setRepeatMode,
+      },
+      interruptionPolicy: policy,
+    );
+  }
+
   Future<void> updateMediaSessionMetadata({
     required String title,
     required String artist,
@@ -350,69 +387,111 @@ class AudioService {
     Duration? duration,
     bool isFavorite = false,
   }) async {
+    final int seq = ++_mediaSessionSeq;
     final policy = _interruptionPolicy;
-    if (artPath != _lastArtPath) {
-      _lastArtPath = artPath;
-      if (artPath != null) {
-        if (artPath.startsWith('http://') || artPath.startsWith('https://')) {
-          _lastArtwork = MediaSessionArtwork.uri(Uri.parse(artPath));
+
+    MediaSessionArtwork resolvedArtwork;
+    String? resolvedPath = _lastArtPath;
+    Uint8List? resolvedBytes = _cachedArtBytes;
+    String resolvedMime = _cachedArtMime;
+
+    if (artPath == null || artPath.isEmpty) {
+      resolvedArtwork = MediaSessionArtwork.embedded;
+      resolvedPath = null;
+      resolvedBytes = null;
+    } else if (artPath == _lastArtPath && _cachedArtBytes != null) {
+      resolvedArtwork = MediaSessionArtwork.custom(
+        CoverArt(
+          bytes: Uint8List.fromList(_cachedArtBytes!),
+          mimeType: _cachedArtMime,
+        ),
+      );
+    } else if (artPath.startsWith('http://') || artPath.startsWith('https://')) {
+      resolvedArtwork = MediaSessionArtwork.uri(Uri.parse(artPath));
+      resolvedPath = artPath;
+      resolvedBytes = null;
+    } else {
+      try {
+        final file = File(artPath);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          if (seq != _mediaSessionSeq) return;
+          final ext = artPath.split('.').last.toLowerCase();
+          final mimeType = switch (ext) {
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            'gif' => 'image/gif',
+            'bmp' => 'image/bmp',
+            _ => 'image/jpeg',
+          };
+          resolvedPath = artPath;
+          resolvedBytes = bytes;
+          resolvedMime = mimeType;
+          resolvedArtwork = MediaSessionArtwork.custom(
+            CoverArt(bytes: bytes, mimeType: mimeType),
+          );
         } else {
-          try {
-            final file = File(artPath);
-            if (await file.exists()) {
-              final bytes = await file.readAsBytes();
-              final ext = artPath.split('.').last.toLowerCase();
-              final mimeType = switch (ext) {
-                'png' => 'image/png',
-                'webp' => 'image/webp',
-                'gif' => 'image/gif',
-                'bmp' => 'image/bmp',
-                _ => 'image/jpeg',
-              };
-              _lastArtwork = MediaSessionArtwork.custom(
-                CoverArt(bytes: bytes, mimeType: mimeType),
-              );
-            } else {
-              _lastArtwork = MediaSessionArtwork.embedded;
-            }
-          } catch (e) {
-            _lastArtwork = MediaSessionArtwork.embedded;
-          }
+          resolvedPath = null;
+          resolvedBytes = null;
+          resolvedArtwork = MediaSessionArtwork.embedded;
         }
-      } else {
-        _lastArtwork = MediaSessionArtwork.embedded;
+      } catch (e) {
+        resolvedPath = null;
+        resolvedBytes = null;
+        resolvedArtwork = MediaSessionArtwork.embedded;
       }
     }
 
-    final signature = '$title|$artist|$album|$artPath|${duration?.inMilliseconds}|$isFavorite';
+    if (seq != _mediaSessionSeq) return;
+
+    final signature =
+        '$title|$artist|$album|$artPath|${duration?.inMilliseconds}|$isFavorite';
     if (signature == _lastSessionSignature) {
       return;
     }
+
+    final trackKey = '$title|$artist|$album';
+    final bool isTrackChanged = _lastTrackKey != null && _lastTrackKey != trackKey;
+    final bool reusedSameArtPath =
+        isTrackChanged && artPath != null && artPath == _lastArtPath;
+
+    _lastArtPath = resolvedPath;
+    _cachedArtBytes = resolvedBytes;
+    _cachedArtMime = resolvedMime;
+    _lastArtwork = resolvedArtwork;
+    _lastTrackKey = trackKey;
     _lastSessionSignature = signature;
 
+    // On Windows SMTC, switching to another track with identical album artwork
+    // bytes can be skipped by native DisplayUpdater byte-caching unless a
+    // microtask-separated empty thumbnail flush forces re-commit.
+    if (Platform.isWindows &&
+        reusedSameArtPath &&
+        resolvedArtwork != MediaSessionArtwork.embedded) {
+      await player.setMediaSession(
+        _buildMediaSession(
+          title: title,
+          artist: artist,
+          album: album,
+          artwork: MediaSessionArtwork.none,
+          duration: duration,
+          isFavorite: isFavorite,
+          policy: policy,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      if (seq != _mediaSessionSeq) return;
+    }
+
     await player.setMediaSession(
-      MediaSession(
+      _buildMediaSession(
         title: title,
         artist: artist,
         album: album,
-        artwork: _lastArtwork,
+        artwork: resolvedArtwork,
         duration: duration,
         isFavorite: isFavorite,
-        appName: 'Looper Player',
-        desktopEntry: 'looper_player',
-        autoApplyPlaylistNavigation: false,
-        actions: const {
-          MediaAction.play,
-          MediaAction.pause,
-          MediaAction.playPause,
-          MediaAction.next,
-          MediaAction.previous,
-          MediaAction.seek,
-          MediaAction.like,
-          MediaAction.setShuffle,
-          MediaAction.setRepeatMode,
-        },
-        interruptionPolicy: policy,
+        policy: policy,
       ),
     );
   }
@@ -458,12 +537,15 @@ class AudioService {
           )
         : null;
 
+    final bool isFavorite = metadata?['isFavorite'] == true;
+
     await updateMediaSessionMetadata(
       title: title,
       artist: artist,
       album: album,
       artPath: artPath,
       duration: duration,
+      isFavorite: isFavorite,
     );
 
     final media = Media(
@@ -472,6 +554,7 @@ class AudioService {
         'title': title,
         'artist': artist,
         'album': album,
+        'art': ?artPath,
         'artPath': artPath,
         'duration': metadata?['duration']?.toString(),
       },
@@ -495,6 +578,7 @@ class AudioService {
         ...?title != null ? {'title': title} : null,
         ...?artist != null ? {'artist': artist} : null,
         ...?album != null ? {'album': album} : null,
+        'art': ?artPath,
         ...?artPath != null ? {'artPath': artPath} : null,
         ...?metadata?['duration'] != null ? {'duration': metadata!['duration']!} : null,
       },
